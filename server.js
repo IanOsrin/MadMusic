@@ -46,6 +46,7 @@ import { METADATA_SOURCE } from './lib/metadata-source.js';
 import { loadAccessTokens } from './lib/token-store.js';
 import { loadPlaylistByShareId } from './lib/playlist-store.js';
 import { getTrackShareMeta, albumShareMetaFromItems, buildOgTags, inlineJson } from './lib/share-meta.js';
+import { payChoice } from './lib/stripe.js';
 import { bumpTaster, readTasterStats } from './lib/taster-stats.js';
 import { resolveRequestOrigin } from './lib/http.js';
 import { createPrecompressedStatic } from './lib/precompressed-static.js';
@@ -744,6 +745,9 @@ async function loadHtml(filename) {
     + `window.__ARTIST_BIO=${ARTIST_BIO_ENABLED ? 'true' : 'false'};`
     + `window.__GUEST_PREVIEW=${GUEST_PREVIEW_ENABLED ? 'true' : 'false'};`
     + `window.__MADDIE=${MADDIE_ENABLED ? 'true' : 'false'};`
+    //   __PAY_CHOICE — PAYMENT_GATEWAY=choice: { stripeMinCents } and the pay screens show
+    //     "Pay in Rand" (Paystack) beside "Pay in Your Choice of Currency" (Stripe); false = one button.
+    + `window.__PAY_CHOICE=${payChoice() ? inlineJson(payChoice()) : 'false'};`
     + `window.__MAD_MIXER=${MAD_MIXER_ENABLED ? 'true' : 'false'};`
     //   __MEDIA_CDN — CloudFront host for bucket media (false = serve S3 direct).
     //   The client treats this host as direct-playable (no container proxy) and
