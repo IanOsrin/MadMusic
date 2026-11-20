@@ -3,7 +3,7 @@ import { sendTokenEmail, sendSubscriptionWelcomeEmail, sendTrialEmail, emailTran
 import {
   paystackRequest, verifyPaystackWebhook,
   PAYSTACK_PLANS, PAYSTACK_SUBSCRIPTION_PLAN, SUBSCRIPTION_INTERVAL_DAYS,
-  getSubscriptionPlanAmount
+  getSubscriptionPlanAmount, tokenTypeForPlan
 } from '../lib/paystack.js';
 import { handleDownloadWebhook } from './download.js';
 import {
@@ -20,6 +20,18 @@ import { pendingPaymentsCache, processedWebhookEventsCache } from '../cache.js';
 import { isStrictEmail } from '../lib/validators.js';
 import { bumpTaster } from '../lib/taster-stats.js';
 import { SUBSCRIPTION_DAYS_MIN, SUBSCRIPTION_DAYS_MAX } from '../lib/constants.js';
+import {
+  stripeActive, isStripeReference, createOneOffCheckout, createSubscriptionCheckout,
+  verifyCheckout, normaliseSession, constructStripeEvent, readInvoice, STRIPE_PLAN_MAD
+} from '../lib/stripe.js';
+
+/** Where this site lives (APP_URL, else the request's own host — trust-proxy aware). */
+function appBase(req) {
+  const APP_BASE = (process.env.APP_URL || process.env.APP_BASE_URL || '').replace(/\/$/, '');
+  return APP_BASE || `${req.protocol}://${req.get('host')}`;
+}
+/** Stripe fills {CHECKOUT_SESSION_ID} in on the way back; it arrives as ?reference=, like Paystack's. */
+const withStripeRef = (url) => `${url}${url.includes('?') ? '&' : '?'}reference={CHECKOUT_SESSION_ID}`;
 
 /**
  * The customer's email from a Paystack payload, or null.
@@ -107,6 +119,21 @@ router.post('/initialize', async (req, res) => {
     const selectedPlan = PAYSTACK_PLANS[plan];
     if (!selectedPlan) {
       return res.status(400).json({ ok: false, error: 'Invalid plan. Choose: 1-day, 7-day, or 30-day' });
+    }
+
+    // Stripe (PAYMENT_GATEWAY=stripe, test site first): same plans, same prices, same return trip.
+    if (stripeActive()) {
+      const isMobile = source === 'mobile';
+      const out = await createOneOffCheckout({
+        email: email.trim().toLowerCase(),
+        amountCents: selectedPlan.amount,
+        name: `MAD — ${selectedPlan.label}`,
+        metadata: { plan_id: plan, plan_label: selectedPlan.label, days: selectedPlan.days, source: isMobile ? 'mobile' : 'desktop' },
+        successUrl: withStripeRef(`${appBase(req)}/api/payments/callback${isMobile ? '?source=mobile' : ''}`),
+        cancelUrl: `${appBase(req)}${isMobile ? '/mobile.html' : '/'}`,
+      });
+      console.log(`[MASS] Stripe checkout opened: ${out.reference} (${plan})`);
+      return res.json({ ok: true, authorization_url: out.url, reference: out.reference });
     }
 
     const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
@@ -277,6 +304,83 @@ ${listen ? `<a href="${listen}" style="display:inline-block;padding:12px 26px;bo
   }
 });
 
+// One subscription code per customer and plan (2026-10-05). Paystack's first-payment webhook
+// (charge.success), its subscription.create and the listener's own return (the callback) arrive in
+// the same second; each looked in FileMaker, found nothing saved yet, and made a code — one test
+// payment made THREE Mad Mixer codes, only one of them linked for renewals. They now take turns per
+// email + kind of plan, so whoever comes second finds the first one's record. (One process —
+// cluster.js MAX_WORKERS defaults to 1; more workers would need a shared lock.)
+const subscriptionLocks = new Map();
+function withSubscriptionLock(email, planCode, fn) {
+  const key = `${String(email || '').toLowerCase()}|${tokenTypeForPlan(planCode)}`;
+  const run = (subscriptionLocks.get(key) || Promise.resolve()).then(fn);
+  const tail = run.catch(() => {});
+  subscriptionLocks.set(key, tail);
+  tail.then(() => { if (subscriptionLocks.get(key) === tail) subscriptionLocks.delete(key); });
+  return run;
+}
+
+// The welcome email for a new subscription code. (On the test site a Mad Mixer plan gets its own
+// email; live sells no Mad Mixer plan, so every code gets the MAD subscription email.)
+function sendWelcomeFor(planCode, email, code) {
+  return sendSubscriptionWelcomeEmail(email, code, PAYSTACK_SUBSCRIPTION_PLAN.label);
+}
+
+/**
+ * Paystack's verify answer in the shape lib/stripe.js normaliseSession() gives a Stripe return,
+ * so the callback reads one shape whichever gateway took the money.
+ */
+async function verifyPaystack(reference) {
+  const data = await paystackRequest('GET', `/transaction/verify/${encodeURIComponent(reference)}`);
+  const d = data.data || {};
+  const rawStatus = d.status;
+  const metadata = d.metadata || {};
+  return {
+    status: rawStatus === 'success' ? 'success' : (rawStatus === 'pending' || rawStatus === 'ongoing') ? 'pending' : 'failed',
+    rawStatus,
+    reference,
+    email: customerEmail(d.customer?.email),
+    metadata,
+    isSubscription: metadata.payment_type === 'subscription' || !!d.plan,
+    subscriptionCode: d.subscription_code || null,
+    planCode: d.plan || PAYSTACK_SUBSCRIPTION_PLAN.code,
+    interval: d.plan_object?.interval || 'monthly',
+  };
+}
+
+/**
+ * The code for a subscription's FIRST payment — exactly one per payment, whoever gets here first
+ * (the listener's return, or a webhook). If a code already carries "[ref <this payment>]" in
+ * FileMaker (the JSON copy doesn't survive deploys), that one is returned instead of a second.
+ * from='callback' sends the welcome email fire-and-forget (never block the redirect);
+ * from='webhook' waits for it.
+ */
+async function ensureSubscriptionCode({ reference, email, subscriptionCode, planCode, billingDays, from }) {
+  return withSubscriptionLock(email, planCode, async () => {
+    let existing = null;
+    try {
+      const rec = await findSubscriptionRecord({ email, subscriptionCode, planCode });
+      if (rec && String(rec.fieldData?.Notes || '').includes(`[ref ${reference}]`)) existing = { code: rec.fieldData.Token_Code, existed: true };
+    } catch (err) {
+      if (from !== 'callback') throw err;   // a webhook is retried; a callback must still answer
+      console.warn('[MASS] Subscription callback: FM lookup failed:', err?.message || err);
+    }
+    if (existing) {
+      console.log(`[MASS] Subscription ${from}: token already exists for ${reference}`);
+      return existing;
+    }
+    const made = await createSubscriptionToken(subscriptionCode, planCode, email, billingDays, reference);
+    if (email) {
+      const sending = Promise.resolve(sendWelcomeFor(planCode, email, made.code)).catch((err) =>
+        console.error(`[MASS] ⚠️  SUBSCRIPTION EMAIL FAILED. ref=${reference} token=${made.code} email=${email} error=${err?.message || err}`));
+      if (from !== 'callback') await sending;
+    } else {
+      warnUndeliverable('subscription', made.code, reference);
+    }
+    return made;
+  });
+}
+
 // ── Subscription checkout ─────────────────────────────────────────────────────
 // Initialises a Paystack subscription checkout (uses plan code, not amount).
 router.post('/subscribe', async (req, res) => {
@@ -285,6 +389,19 @@ router.post('/subscribe', async (req, res) => {
 
     if (!isStrictEmail(email)) {
       return res.status(400).json({ ok: false, error: 'Valid email is required' });
+    }
+
+    if (stripeActive()) {
+      const src = source === 'mobile' ? 'mobile' : 'desktop';
+      const out = await createSubscriptionCheckout({
+        email: email.trim().toLowerCase(),
+        planCode: STRIPE_PLAN_MAD,
+        metadata: { source: src },
+        successUrl: withStripeRef(`${appBase(req)}/api/payments/callback?source=${src}&type=subscription`),
+        cancelUrl: `${appBase(req)}${src === 'mobile' ? '/mobile.html' : '/'}`,
+      });
+      console.log(`[MASS] Stripe subscription checkout opened: ${out.reference}`);
+      return res.json({ ok: true, authorization_url: out.url, reference: out.reference });
     }
 
     const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
@@ -328,106 +445,71 @@ router.post('/subscribe', async (req, res) => {
   }
 });
 
-// One subscription code per customer (2026-10-07, ported from main 9152d36). Paystack's first-payment
-// webhook (charge.success), its subscription.create and the listener's own return (the callback)
-// arrive in the same second; each looked in FileMaker, found nothing saved yet, and could make a code —
-// one test payment made THREE codes, only one of them linked for renewals. They now take turns per
-// customer email, so whoever comes second finds the first one's record. (One process — cluster.js
-// MAX_WORKERS defaults to 1; more workers would need a shared lock.)
-const subscriptionLocks = new Map();
-function withSubscriptionLock(email, fn) {
-  const key = String(email || '').trim().toLowerCase();
-  const run = (subscriptionLocks.get(key) || Promise.resolve()).then(fn);
-  const tail = run.catch(() => {});
-  subscriptionLocks.set(key, tail);
-  tail.then(() => { if (subscriptionLocks.get(key) === tail) subscriptionLocks.delete(key); });
-  return run;
-}
-
 router.get('/callback', async (req, res) => {
   const { reference } = req.query;
 
   // Detect mobile source from a query param passed through the Paystack flow
   // (Paystack preserves query params on the callback_url)
   const mobileCallback = req.query.source === 'mobile';
+  const back = (query) => res.redirect(`${mobileCallback ? '/mobile.html' : '/'}?${query}`);
 
   if (!reference) {
-    return res.redirect(`${mobileCallback ? '/mobile.html' : '/'}?payment=error&reason=missing_reference`);
+    return back(`payment=error&reason=missing_reference`);
   }
 
   try {
     const existing = pendingPayments.get(reference);
     if (existing) {
-      const base = mobileCallback ? '/mobile.html' : '/';
       if (existing.processing) {
         console.log(`[MASS] Payment callback already in progress for ${reference}, redirecting to pending`);
-        return res.redirect(`${base}?payment=pending&reason=processing`);
+        return back('payment=pending&reason=processing');
       }
       console.log(`[MASS] Payment callback duplicate for ${reference}, returning existing token ${existing.tokenCode}`);
-      return res.redirect(`${base}?payment=success&token=${encodeURIComponent(existing.tokenCode)}`);
+      return back(`payment=success&token=${encodeURIComponent(existing.tokenCode)}`);
     }
 
     // Mark as in-progress immediately to block concurrent requests for the same reference
     pendingPayments.set(reference, { processing: true, timestamp: Date.now() });
 
-    const data = await paystackRequest('GET', `/transaction/verify/${encodeURIComponent(reference)}`);
+    // Stripe returns carry a Checkout Session id (cs_…); everything else is a Paystack reference.
+    const stripeRef = isStripeReference(reference);
+    const gw = stripeRef ? 'Stripe' : 'Paystack';
+    const v = stripeRef ? await verifyCheckout(reference) : await verifyPaystack(reference);
 
-    const verifyStatus = data.data?.status;
-    if (verifyStatus !== 'success') {
+    if (v.status !== 'success') {
       pendingPayments.delete(reference);
       // Async bank authorization (e.g. FNB in-app approval) leaves the charge
       // 'pending'/'ongoing' when the browser returns — that is NOT a failure.
       // The webhook delivers the token once the bank confirms, so show "pending"
       // (and rely on the emailed token) rather than a false "failed".
-      if (verifyStatus === 'pending' || verifyStatus === 'ongoing') {
-        console.log(`[MASS] Payment ${reference} still ${verifyStatus} (awaiting bank auth) — webhook will finalise`);
-        return res.redirect(`${mobileCallback ? '/mobile.html' : '/'}?payment=pending&reason=bank_auth`);
+      if (v.status === 'pending') {
+        console.log(`[MASS] Payment ${reference} still ${v.rawStatus || 'pending'} (awaiting bank auth) — webhook will finalise`);
+        return back(`payment=pending&reason=bank_auth`);
       }
-      console.warn(`[MASS] Payment verification failed for ${reference}: status=${verifyStatus}`);
-      return res.redirect(`${mobileCallback ? '/mobile.html' : '/'}?payment=failed&reason=not_successful`);
+      console.warn(`[MASS] Payment verification failed for ${reference}: status=${v.rawStatus || v.status}`);
+      return back(`payment=failed&reason=not_successful`);
     }
 
-    const metadata   = data.data.metadata || {};
-    const email      = customerEmail(data.data.customer?.email);
-    const isSubscription = metadata.payment_type === 'subscription' || !!data.data.plan;
+    const metadata   = v.metadata || {};
+    const email      = customerEmail(v.email);
 
     let token;
 
-    if (isSubscription) {
+    if (v.isSubscription) {
       // ── Subscription payment ──────────────────────────────────────────────
-      const subscriptionCode = data.data.subscription_code || null;
-      const planCode         = data.data.plan || PAYSTACK_SUBSCRIPTION_PLAN.code;
-      const interval         = data.data.plan_object?.interval || 'monthly';
-      const billingDays      = SUBSCRIPTION_INTERVAL_DAYS[interval] || 31;
-
-      // If Paystack's webhook already made the code for THIS payment (same reference, found in
-      // FileMaker — the JSON copy doesn't survive deploys), reuse it rather than make a second.
-      token = await withSubscriptionLock(email, async () => {
-        let existing = null;
-        try {
-          const rec = await findSubscriptionRecord({ email, subscriptionCode });
-          if (rec && String(rec.fieldData?.Notes || '').includes(`[ref ${reference}]`)) existing = { code: rec.fieldData.Token_Code };
-        } catch (err) { console.warn('[MASS] Subscription callback: FM lookup failed:', err?.message || err); }
-        if (existing) {
-          console.log(`[MASS] Subscription callback: token already exists for ${reference}`);
-          return existing;
-        }
-        const made = await createSubscriptionToken(subscriptionCode, planCode, email, billingDays, reference);
-        // Fire-and-forget: never block the post-payment redirect on email.
-        if (email) {
-          Promise.resolve(sendSubscriptionWelcomeEmail(email, made.code, PAYSTACK_SUBSCRIPTION_PLAN.label)).catch((err) =>
-            console.error(`[MASS] ⚠️  SUBSCRIPTION EMAIL FAILED. ref=${reference} token=${made.code} email=${email} error=${err?.message || err}`));
-        } else {
-          warnUndeliverable('subscription', made.code, reference);
-        }
-        return made;
+      token = await ensureSubscriptionCode({
+        reference, email,
+        subscriptionCode: v.subscriptionCode,
+        planCode: v.planCode,
+        billingDays: SUBSCRIPTION_INTERVAL_DAYS[v.interval] || 31,
+        from: 'callback',
       });
       console.log(`[MASS] Subscription checkout complete: ${reference} → token ${token.code}`);
     } else {
       // ── One-time purchase ─────────────────────────────────────────────────
       const planId = metadata.plan_id;
       const days   = clampDays(metadata.days, 7);
-      token = await createAccessToken(days, `Paystack purchase: ${planId} (${emailLabel(email)}, ref: ${reference})`, email);
+      token = await createAccessToken(days, `${gw} purchase: ${planId} (${emailLabel(email)}, ref: ${reference})`, email);
       // Fire-and-forget: the token is already returned in the redirect URL, so a
       // slow/failing email must not delay or hang the user's return to the app.
       if (email) {
@@ -444,11 +526,10 @@ router.get('/callback', async (req, res) => {
       timestamp: Date.now()
     });
 
-    const successBase = mobileCallback ? '/mobile.html' : '/';
-    res.redirect(`${successBase}?payment=success&token=${encodeURIComponent(token.code)}`);
+    back(`payment=success&token=${encodeURIComponent(token.code)}`);
   } catch (err) {
     console.error(`[MASS] Payment callback error for ${reference}:`, err);
-    res.redirect(`${mobileCallback ? '/mobile.html' : '/'}?payment=error&reason=verification_failed`);
+    back('payment=error&reason=verification_failed');
   }
 });
 
@@ -515,10 +596,10 @@ router.post('/webhook', async (req, res) => {
       // The first payment (callback or charge.success) makes the code — with "sub: null", because
       // the subscription didn't exist yet. This only LINKS it (so renewals find it). It never makes a
       // code of its own any more: it arrives in the same second as the payment, and making one when
-      // the payment's code wasn't saved yet is how one payment got three codes. No code yet → not
-      // acked, so Paystack sends it again a few minutes later, when the code exists.
-      void planCode; void billingDays;
-      const rec = await withSubscriptionLock(email, () => findSubscriptionRecord({ email, subscriptionCode }));
+      // the payment's code wasn't saved yet is how one payment got three codes (2026-10-05). No code
+      // yet → not acked, so Paystack sends it again a few minutes later, when the code exists.
+      void billingDays;
+      const rec = await withSubscriptionLock(email, planCode, () => findSubscriptionRecord({ email, subscriptionCode, planCode }));
       if (rec) {
         await linkSubscription(rec, subscriptionCode);
         console.log(`[MASS] Webhook subscription.create: linked sub ${subscriptionCode} to ${rec.fieldData.Token_Code}`);
@@ -576,9 +657,9 @@ router.post('/webhook', async (req, res) => {
     const subInfo = readEvent(event);
     if (isSubscriptionCharge(subInfo)) {
       const billingDays = SUBSCRIPTION_INTERVAL_DAYS[subInfo.interval] || 31;
-      // Takes its turn with the callback and subscription.create for this customer (see
-      // withSubscriptionLock) — otherwise they could each make a code for the same payment.
-      await withSubscriptionLock(subInfo.email, async () => {
+      // Takes its turn with the callback and subscription.create for this customer + plan (see
+      // withSubscriptionLock) — otherwise all three made a code for the same payment.
+      await withSubscriptionLock(subInfo.email, subInfo.planCode || PAYSTACK_SUBSCRIPTION_PLAN.code, async () => {
         const rec = await findSubscriptionRecord(subInfo);
         const firstPayment = rec && String(rec.fieldData?.Notes || '').includes(`[ref ${reference}]`);
         if (rec && !firstPayment) {
@@ -595,7 +676,7 @@ router.post('/webhook', async (req, res) => {
             const token = await createSubscriptionToken(subscriptionCode, planCode, email, billingDays, reference);
             if (email) {
               try {
-                await sendSubscriptionWelcomeEmail(email, token.code, PAYSTACK_SUBSCRIPTION_PLAN.label);
+                await sendWelcomeFor(planCode, email, token.code);
               } catch (err) {
                 console.error(`[MASS] ⚠️  SUBSCRIPTION EMAIL FAILED. sub=${subscriptionCode} token=${token.code} error=${err?.message || err}`);
               }
@@ -648,5 +729,127 @@ router.post('/webhook', async (req, res) => {
     res.sendStatus(500);
   }
 });
+
+// ── Stripe webhook ────────────────────────────────────────────────────────────
+// Stripe's counterpart of /webhook above (which stays — Paystack subscribers keep renewing there).
+// Raw body mounted in server.js. Answers 200 only once an event is fully handled; anything that
+// throws first gets a 500 and Stripe sends it again (for up to three days).
+//
+//   checkout.session.completed / async_payment_succeeded → the code, download or basket
+//       (the safety net for a listener who never came back to the site — same as charge.success)
+//   invoice.paid (billing_reason subscription_cycle)      → a renewal extends the customer's code
+//   customer.subscription.updated (cancel at period end) → noted on the code
+//   customer.subscription.deleted                        → noted; the code runs out at its expiry
+router.post('/stripe-webhook', async (req, res) => {
+  const rawBody = req.body;
+  if (!Buffer.isBuffer(rawBody) && typeof rawBody !== 'string') {
+    console.error('[MASS] Stripe webhook: rawBody is not Buffer/string — likely a middleware ordering bug');
+    return res.status(400).json({ error: 'Webhook body must be raw bytes' });
+  }
+  const event = constructStripeEvent(rawBody, req.headers['stripe-signature']);
+  if (!event) return res.status(400).json({ error: 'Invalid signature' });
+
+  const eventKey = `stripe:${event.id}`;
+  if (processedWebhookEvents.has(eventKey)) return res.sendStatus(200);
+  const ack = () => {
+    processedWebhookEvents.set(eventKey, { at: Date.now(), eventType: event.type });
+    return res.sendStatus(200);
+  };
+  const obj = event.data?.object || {};
+
+  try {
+    switch (event.type) {
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded': {
+        const v = normaliseSession(obj);
+        // A delayed payment method still clearing: async_payment_succeeded will follow.
+        if (v.status !== 'success') {
+          console.log(`[MASS] Stripe ${event.type}: ${v.reference} not paid yet (${obj.payment_status})`);
+          return ack();
+        }
+        await fulfilStripeSession(v);
+        return ack();
+      }
+
+      case 'invoice.paid': {
+        const info = readInvoice(obj);
+        if (!info.subscriptionCode) return ack();                        // not a subscription invoice
+        if (info.billingReason === 'subscription_create') return ack();  // month one: the checkout made the code
+        await withSubscriptionLock(info.email, info.planCode, async () => {
+          const rec = await findSubscriptionRecord(info);
+          if (!rec) {
+            console.warn(`[MASS] Stripe invoice.paid: paid, but no MAD code for ${info.email || info.subscriptionCode}`);
+            return;
+          }
+          await linkSubscription(rec, info.subscriptionCode);
+          await extendSubscription(rec, { billingDays: SUBSCRIPTION_INTERVAL_DAYS.monthly, paidAt: info.paidAt, reference: info.reference });
+        });
+        return ack();
+      }
+
+      case 'invoice.payment_failed': {
+        const info = readInvoice(obj);
+        console.warn(`[MASS] Stripe invoice.payment_failed: monthly charge not paid for ${info.email || info.subscriptionCode} (Stripe retries; the code runs out at its expiry if it never succeeds)`);
+        return ack();
+      }
+
+      case 'customer.subscription.updated':
+      case 'customer.subscription.deleted': {
+        const md = obj.metadata || {};
+        const cancelling = event.type === 'customer.subscription.deleted'
+          || (obj.cancel_at_period_end === true && event.data?.previous_attributes?.cancel_at_period_end === false);
+        if (!cancelling) return ack();
+        const rec = await findSubscriptionRecord({ email: md.email || null, subscriptionCode: obj.id, planCode: md.plan_code || null });
+        if (rec) await noteCancelled(rec, event.type === 'customer.subscription.deleted' ? 'subscription ended' : 'cancelled by customer');
+        console.log(`[MASS] Stripe ${event.type}: ${obj.id}${rec ? ' → ' + rec.fieldData.Token_Code : ' (no code found)'}`);
+        return ack();
+      }
+
+      default:
+        return ack();   // not one we use — acknowledge so Stripe doesn't resend it
+    }
+  } catch (err) {
+    console.error(`[MASS] Stripe webhook error (${event.type} ${event.id}):`, err);
+    return res.sendStatus(500);
+  }
+});
+
+/** A paid Checkout Session, delivered by webhook: whatever the return trip would have made. */
+async function fulfilStripeSession(v) {
+  const { reference, metadata } = v;
+  const email = customerEmail(v.email);
+
+  if (v.isSubscription) {
+    const made = await ensureSubscriptionCode({
+      reference, email, subscriptionCode: v.subscriptionCode, planCode: v.planCode,
+      billingDays: SUBSCRIPTION_INTERVAL_DAYS.monthly, from: 'webhook',
+    });
+    pendingPayments.set(reference, { tokenCode: made.code, timestamp: Date.now() });
+    console.log(`[MASS] Stripe webhook (subscription): ${reference} → ${made.code}${made.existed ? ' (already made)' : ''}`);
+    return;
+  }
+
+  if (metadata.payment_type === 'download' || metadata.payment_type === 'download_basket') {
+    await handleDownloadWebhook({ metadata, customer: { email: v.email || '' } }, reference);
+    return;
+  }
+  // Ringtones are recorded by their own return trip (routes/ringtone.js) — nothing to make here.
+  if (metadata.payment_type === 'ringtone') return;
+
+  if (pendingPayments.has(reference)) {
+    console.log(`[MASS] Stripe webhook: payment ${reference} already processed via callback`);
+    return;
+  }
+  const days = clampDays(metadata.days, 7);
+  const token = await createAccessToken(days, `Stripe webhook: ${metadata.plan_id || 'unknown'} (${emailLabel(email)}, ref: ${reference})`, email);
+  if (email) {
+    try { await sendTokenEmail(email, token.code, days); }
+    catch (err) { console.error(`[MASS] ⚠️  TOKEN EMAIL FAILED. ref=${reference} token=${token.code} email=${email} error=${err?.message || err}`); }
+  } else {
+    warnUndeliverable('access', token.code, reference);
+  }
+  pendingPayments.set(reference, { tokenCode: token.code, timestamp: Date.now() });
+  console.log(`[MASS] Stripe webhook: payment ${reference} → token ${token.code} (${days} days)`);
+}
 
 export default router;
