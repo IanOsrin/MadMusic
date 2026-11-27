@@ -1,7 +1,7 @@
 // Auth + access-token flow for the mobile app.
 
-import { elements, state } from './state.js?v=57';
-import { showToast } from './util.js?v=57';
+import { elements, state } from './state.js?v=58';
+import { showToast } from './util.js?v=58';
 
 export function logout() {
       localStorage.removeItem('mass_access_token');

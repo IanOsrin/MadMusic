@@ -2,11 +2,11 @@
 // Same API as desktop (POST /api/maddie/chat → { reply, tracks }), rendered as
 // a full-screen chat sheet. Gated on window.__MADDIE (MADDIE_ENABLED).
 
-import { state } from './state.js?v=57';
-import { escapeHtml } from './fields.js?v=57';
-import { playTrack, renderPlayerQueue } from './player.js?v=57';
-import { showAlbumTracksModal } from './cards.js?v=57';
-import { showCodeProblem } from './auth.js?v=57';
+import { state } from './state.js?v=58';
+import { escapeHtml } from './fields.js?v=58';
+import { playTrack, renderPlayerQueue } from './player.js?v=58';
+import { showAlbumTracksModal } from './cards.js?v=58';
+import { showCodeProblem } from './auth.js?v=58';
 
 // Shorter greetings than desktop — a phone screen, not a panel.
 const GREETINGS = [

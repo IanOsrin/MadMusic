@@ -4,9 +4,9 @@
 // blur behind, contain in front; never stretched, per docs/banners.md).
 // Swipe-driven scroll-snap with dots; auto-advance 6.5s that pauses on touch,
 // when the tab is hidden, and entirely under prefers-reduced-motion.
-import { state } from './state.js?v=57';
-import { getAlbumArtist, getAlbumField, getArtworkUrl, getTitleField } from './fields.js?v=57';
-import { openWholeAlbum, playSongInAlbum, showAlbumTracksModal } from './cards.js?v=57';
+import { state } from './state.js?v=58';
+import { getAlbumArtist, getAlbumField, getArtworkUrl, getTitleField } from './fields.js?v=58';
+import { openWholeAlbum, playSongInAlbum, showAlbumTracksModal } from './cards.js?v=58';
 
 const DWELL_MS = 6500, MAX_SLIDES = 10;   // Ian, 2026-11-20: up to 10 banners (was 6)
 const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -100,14 +100,20 @@ function editorialAction(it) {
       return;
     }
     if (t === 'track' && id) {
+      // The song's own details come with the banner (it.track, routes/featured-editorial.js);
+      // the banner's Title/Eyebrow are only the fallback — they name no artist or album, which
+      // read "Unknown Artist / Unknown Album" in Now Playing (Ian, 2026-11-27).
+      const d = it.track || {};
       const track = { recordId: id, fields: {
-        'Track Name': it.title || '', 'Track Artist': it.eyebrow || '',
-        'Album Artist': it.eyebrow || '', 'Artwork_S3_URL': it.imageUrl || '',
+        'Track Name': d.title || it.title || '', 'Track Artist': d.artist || it.eyebrow || '',
+        'Album Artist': d.albumArtist || d.artist || it.eyebrow || '', 'Album Title': d.album || '',
+        'Reference Catalogue Number': d.catalogue || '',
+        'Artwork_S3_URL': d.artworkUrl || it.imageUrl || '',
       } };
       // Banner → song plays → the REST OF ITS ALBUM plays in order (Ian, 2026-11-20: "if
       // there are more songs on the album it must play those songs not random other ones"),
       // and Now Playing shows it ("what is playing must be displayed").
-      playSongInAlbum(track, it.title || 'Featured');
+      playSongInAlbum(track, d.album || it.title || 'Featured');
       return;
     }
     if (t === 'album' && id) {

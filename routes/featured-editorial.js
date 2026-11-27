@@ -11,12 +11,14 @@
  *
  * GET /api/featured-editorial?limit=10
  *   → { ok, source: 'live'|'fallback', items: [{ heroId, title, eyebrow,
- *        imageUrl, targetType, targetId, ctaLabel, textBaked, order }] }
+ *        imageUrl, targetType, targetId, ctaLabel, textBaked, order,
+ *        track?: { title, artist, album, albumArtist, catalogue, artworkUrl } }] }
  */
 import { Router } from 'express';
 import { fmFindRecords } from '../fm-client.js';
 import { FM_HERO_LAYOUT, HERO_TARGET_TYPES } from '../lib/fm-fields.js';
 import { createSwrCache } from '../lib/swr-cache.js';
+import { getTrackShareMeta } from '../lib/share-meta.js';
 
 const router = Router();
 const ENABLED = process.env.EDITORIAL_HERO_ENABLED === 'true';
@@ -25,12 +27,27 @@ async function fetchFromFm() {
   const result = await fmFindRecords(FM_HERO_LAYOUT, [{ Active: '1' }], { limit: 50 });
   const records = result?.data || []; // v2.1 fmFindRecords returns { ok, data, total }
   const today = new Date().toISOString().slice(0, 10);
-  return records
+  const items = records
     .filter((r) => isWithinDateWindow(r.fieldData || {}, today))
     .filter((r) => HERO_TARGET_TYPES.includes(String((r.fieldData || {}).Target_Type || '').toLowerCase()))
     .map(mapRecord)
     .filter((s) => s.title && s.imageUrl) // never ship a blank or imageless slide
     .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+  await Promise.all(items.map(addTrackDetails));
+  return items;
+}
+
+// A banner that plays a song carries that song's own details (`track`): the banner's Title is
+// the designer's headline, not always the song, and it names no artist or album — so the phone's
+// Now Playing read "Unknown Artist / Unknown Album" (Ian, 2026-11-27). Looked up here, inside
+// the 60 s cache, through the same record cache the share links use; a failed lookup just
+// leaves `track` off and the pages fall back to the banner's Title.
+async function addTrackDetails(item) {
+  if (item.targetType !== 'track' || !item.targetId) return;
+  try {
+    const m = await getTrackShareMeta(item.targetId);
+    if (m) item.track = { title: m.title, artist: m.artist, album: m.album, albumArtist: m.albumArtist, catalogue: m.catalogue, artworkUrl: m.artworkUrl };
+  } catch (_) { /* banner still plays; details stay the banner's own */ }
 }
 
 function isWithinDateWindow(fields, today) {
