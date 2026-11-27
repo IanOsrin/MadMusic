@@ -533,78 +533,85 @@ router.get('/album', async (req, res) => {
       return res.status(400).json({ error: artistValidation.reason });
     }
 
-    const cat = catValidation.value;
-    const title = titleValidation.value;
-    const artist = artistValidation.value;
     const limit = Math.max(1, Math.min(1000, Number.parseInt(req.query.limit || '100', 10)));
-
-    const cacheKey = `album:${cat}:${title}:${artist}:${limit}`;
-    const cached = albumCache.get(cacheKey) || albumMissCache.get(cacheKey);
-    if (cached) {
-      logAlbum.debug(`cache hit: ${cacheKey.slice(0, 50)}...`);
-      res.setHeader('X-Cache-Hit', 'true');
-      return res.json(cached);
-    }
-
-    let queries = [];
-
-    // Catalogue numbers match EXACTLY (2026-09-30). A plain find is "starts with" in FileMaker (and
-    // mirrored in Postgres), so cat=BL 30 also returned BL 300, 302, 303, 304, 308A/B, 30A/30B — six
-    // albums — and a YouTube song link for The Creations' "Groovy Love" (BL 30) opened Abafana Base
-    // Goli's single (BL 302), whichever came first. Postgres reads '==' literally, so it gets the raw
-    // value; FileMaker gets the escaped form.
-    if (cat) {
-      queries = [{ 'Reference Catalogue Number': usePostgresMetadata() ? '==' + cat : fmExactMatch(cat) }];
-    } else if (title && artist) {
-      queries = [{ 'Album Title': title, 'Album Artist': artist }];
-    } else if (title) {
-      queries = [{ 'Album Title': title }];
-    } else {
-      return res.status(400).json({ error: 'Missing cat or title' });
-    }
-
-    let rawData, actualTotal;
-    if (usePostgresMetadata()) {
-      const result = await pgFind(queries, { limit });
-      rawData = result.data;
-      actualTotal = result.foundCount;
-    } else {
-      const payload = { query: queries, limit, offset: 1 };
-      const r = await fmPost(`/layouts/${encodeURIComponent(FM_LAYOUT)}/_find`, payload);
-      const json = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        const msg = json?.messages?.[0]?.message || 'FM error';
-        const code = json?.messages?.[0]?.code;
-        const httpStatus = fmErrorToHttpStatus(code, r.status);
-        return res.status(httpStatus).json({ error: 'Album lookup failed', status: httpStatus, detail: safeDetail(`${msg} (FM ${code})`) });
-      }
-      rawData = json?.response?.data || [];
-      actualTotal = json?.response?.dataInfo?.foundCount ?? rawData.length;
-    }
-
-    // Album and artist pages obey the same rule as search and Maddie (Ian,
-    // 2026-10-01): no ISRC / UPC / cover → not shown. They checked audio only,
-    // so an artist page listed songs that search (and Maddie) rightly hid —
-    // Josiah Hadebe showed 7 songs there and 2 everywhere else.
-    const data = rawData.filter(d => recordIsVisible(d.fieldData || {}) && hasValidAudio(d.fieldData || {}));
-
-    const response = {
-      ok: true,
-      items: data.map((d) => ({ recordId: d.recordId, modId: d.modId, fields: d.fieldData || {} })),
-      total: actualTotal,
-      offset: 0,
-      limit
-    };
-
-    // Nothing found → the short, never-extended memory (cache.js albumMissCache), so an album
-    // added today shows up minutes after the catalogue copy has it, not an hour after the last ask.
-    if (response.items.length) albumCache.set(cacheKey, response);
-    else albumMissCache.set(cacheKey, response);
-    return res.json(response);
+    const found = await findAlbumItems({
+      cat: catValidation.value, title: titleValidation.value, artist: artistValidation.value, limit
+    });
+    if (found.error) return res.status(found.error.status).json(found.error.body);
+    if (found.cached) res.setHeader('X-Cache-Hit', 'true');
+    return res.json(found.response);
   } catch (err) {
     const detail = err?.message || String(err);
     return res.status(500).json({ error: 'Album lookup failed', status: 500, detail: safeDetail(detail) });
   }
 });
+
+// The album lookup behind GET /album, shared with the album share landing (server.js) so a
+// shared album link reads through the SAME caches — no second read path. Returns
+// { response, cached } or { error: { status, body } }. Throws on unexpected failures.
+export async function findAlbumItems({ cat = '', title = '', artist = '', limit = 100 } = {}) {
+  const cacheKey = `album:${cat}:${title}:${artist}:${limit}`;
+  const cached = albumCache.get(cacheKey) || albumMissCache.get(cacheKey);
+  if (cached) {
+    logAlbum.debug(`cache hit: ${cacheKey.slice(0, 50)}...`);
+    return { response: cached, cached: true };
+  }
+
+  let queries = [];
+
+  // Catalogue numbers match EXACTLY (2026-09-30). A plain find is "starts with" in FileMaker (and
+  // mirrored in Postgres), so cat=BL 30 also returned BL 300, 302, 303, 304, 308A/B, 30A/30B — six
+  // albums — and a YouTube song link for The Creations' "Groovy Love" (BL 30) opened Abafana Base
+  // Goli's single (BL 302), whichever came first. Postgres reads '==' literally, so it gets the raw
+  // value; FileMaker gets the escaped form.
+  if (cat) {
+    queries = [{ 'Reference Catalogue Number': usePostgresMetadata() ? '==' + cat : fmExactMatch(cat) }];
+  } else if (title && artist) {
+    queries = [{ 'Album Title': title, 'Album Artist': artist }];
+  } else if (title) {
+    queries = [{ 'Album Title': title }];
+  } else {
+    return { error: { status: 400, body: { error: 'Missing cat or title' } } };
+  }
+
+  let rawData, actualTotal;
+  if (usePostgresMetadata()) {
+    const result = await pgFind(queries, { limit });
+    rawData = result.data;
+    actualTotal = result.foundCount;
+  } else {
+    const payload = { query: queries, limit, offset: 1 };
+    const r = await fmPost(`/layouts/${encodeURIComponent(FM_LAYOUT)}/_find`, payload);
+    const json = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = json?.messages?.[0]?.message || 'FM error';
+      const code = json?.messages?.[0]?.code;
+      const httpStatus = fmErrorToHttpStatus(code, r.status);
+      return { error: { status: httpStatus, body: { error: 'Album lookup failed', status: httpStatus, detail: safeDetail(`${msg} (FM ${code})`) } } };
+    }
+    rawData = json?.response?.data || [];
+    actualTotal = json?.response?.dataInfo?.foundCount ?? rawData.length;
+  }
+
+  // Album and artist pages obey the same rule as search and Maddie (Ian,
+  // 2026-10-01): no ISRC / UPC / cover → not shown. They checked audio only,
+  // so an artist page listed songs that search (and Maddie) rightly hid —
+  // Josiah Hadebe showed 7 songs there and 2 everywhere else.
+  const data = rawData.filter(d => recordIsVisible(d.fieldData || {}) && hasValidAudio(d.fieldData || {}));
+
+  const response = {
+    ok: true,
+    items: data.map((d) => ({ recordId: d.recordId, modId: d.modId, fields: d.fieldData || {} })),
+    total: actualTotal,
+    offset: 0,
+    limit
+  };
+
+  // Nothing found → the short, never-extended memory (cache.js albumMissCache), so an album
+  // added today shows up minutes after the catalogue copy has it, not an hour after the last ask.
+  if (response.items.length) albumCache.set(cacheKey, response);
+  else albumMissCache.set(cacheKey, response);
+  return { response, cached: false };
+}
 
 export default router;

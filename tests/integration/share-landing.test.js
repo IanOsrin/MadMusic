@@ -89,3 +89,55 @@ describe('GET /?t=<recordId> (track share landing)', () => {
     expect(res.text).not.toContain('window.__SHARE_TRACK=');
   });
 });
+
+// Album share link (2026-11-27): /?al=<album title>&ar=<artist> — the share icon on covers.
+// albumCache is pre-seeded (same key GET /api/album uses), so no catalogue read is attempted.
+describe('GET /?al=<album>&ar=<artist> (album share landing)', () => {
+  const items = [
+    { recordId: '777001', fields: { 'Track Name': 'One', 'Album Title': 'Album <Z>', 'Album Artist': 'The Band', 'Reference Catalogue Number': 'CAT  777', 'Artwork_S3_URL': 'https://s3.example.com/artwork/CAT777_800.webp' } },
+    { recordId: '777002', fields: { 'Track Name': 'Two', 'Album Title': 'Album <Z>', 'Album Artist': 'The Band', 'Reference Catalogue Number': 'CAT  777' } }
+  ];
+
+  beforeAll(async () => {
+    const { albumCache, albumMissCache } = await import('../../cache.js');
+    albumCache.set('album::Album <Z>:The Band:200', { ok: true, items, total: 2, offset: 0, limit: 200 });
+    // A cover that carried a song's artist: the artist lookup misses, the title alone finds it.
+    albumMissCache.set('album::Album <Z>:Guest Singer:200', { ok: true, items: [], total: 0, offset: 0, limit: 200 });
+    albumCache.set('album::Album <Z>::200', { ok: true, items, total: 2, offset: 0, limit: 200 });
+    albumMissCache.set('album::No Such Album::200', { ok: true, items: [], total: 0, offset: 0, limit: 200 });
+  });
+
+  it('injects escaped OG tags with the cover and the album title', async () => {
+    const res = await request(app).get('/?al=' + encodeURIComponent('Album <Z>') + '&ar=The%20Band');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('music.album');
+    expect(res.text).toContain('content="Album &lt;Z&gt; — The Band"');
+    expect(res.text).toContain('https://s3.example.com/artwork/CAT777_800.webp');
+    expect(res.text).not.toContain('og:audio');
+  });
+
+  it('tells the page which album to open — catalogue, and no recordId (no one-song taster card)', async () => {
+    const res = await request(app).get('/?al=' + encodeURIComponent('Album <Z>') + '&ar=The%20Band');
+    const boot = res.text.match(/window\.__SHARE_TRACK=(\{.*?\});<\/script>/)[1];
+    expect(boot).toContain('"kind":"album"');
+    expect(boot).toContain('"catalogue":"CAT 777"');
+    expect(boot).not.toContain('recordId');
+  });
+
+  it('falls back to the title alone when the artist does not match', async () => {
+    const res = await request(app).get('/?al=' + encodeURIComponent('Album <Z>') + '&ar=Guest%20Singer');
+    expect(res.text).toContain('"catalogue":"CAT 777"');
+  });
+
+  it('works on the phone page too', async () => {
+    const res = await request(app).get('/mobile?al=' + encodeURIComponent('Album <Z>') + '&ar=The%20Band');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('"kind":"album"');
+  });
+
+  it('serves the plain app for an album that is not found (never breaks)', async () => {
+    const res = await request(app).get('/?al=No%20Such%20Album');
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('window.__SHARE_TRACK=');
+  });
+});
