@@ -151,6 +151,15 @@
   document.addEventListener('click', onActivate, true);
   document.addEventListener('keydown', onActivate, true);
 
+  // The album page's own Share button (#shareAlbumBtn, beside Shuffle Artist): shares the album
+  // the page is showing, read from its heading.
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest || !e.target.closest('#shareAlbumBtn') || !window.MADShare) return;
+    var t = document.getElementById('playlistDetailTitle'), a = document.getElementById('playlistDetailArtist');
+    var item = { kind: 'album', title: t ? (t.textContent || '').trim() : '', artist: a ? (a.textContent || '').trim() : '' };
+    if (item.title) window.MADShare.share(payload(item));
+  });
+
   // A shared playlist link (/?pl=<name>): the server names the playlist in
   // window.__SHARE_PLAYLIST; open its page once the app is ready.
   var sp = window.__SHARE_PLAYLIST;
