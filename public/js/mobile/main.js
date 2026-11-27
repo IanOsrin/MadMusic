@@ -2,12 +2,12 @@
 // holds the DOM event wiring + drag/search state + init(), and exposes the
 // inline on*-handlers on window. All app logic lives in the mobile/*.js modules.
 
-import { elements, state } from './state.js?v=56';
-import { showToast } from './util.js?v=56';
-import { getArtistField, getArtworkUrl, getAudioUrl, getTitleField, getYearField, hasValidArtwork } from './fields.js?v=56';
+import { elements, state } from './state.js?v=57';
+import { shareLink, showToast } from './util.js?v=57';
+import { getArtistField, getArtworkUrl, getAudioUrl, getTitleField, getYearField, hasValidArtwork } from './fields.js?v=57';
 // auth.js is version-stamped: a fresh main.js importing a stale cached auth.js
 // (missing the startTrial export) would break the whole module graph.
-import { buyAccess, checkStoredCode, deleteAccountFlow, enterGuestMode, isNativeApp, logout, setAccessToken, showContactSheet, startTrial, updateAuthUI } from './auth.js?v=56';
+import { buyAccess, checkStoredCode, deleteAccountFlow, enterGuestMode, isNativeApp, logout, setAccessToken, showContactSheet, startTrial, updateAuthUI } from './auth.js?v=57';
 
 // Links from MAD emails: ?buy=1 opens the plans (not inside the store app — policy),
 // ?contact=1 opens "Contact us". The param is dropped from the address bar either way.
@@ -20,22 +20,22 @@ function handleEmailLinks() {
   window.history.replaceState({}, document.title, window.location.pathname + (q ? '?' + q : ''));
   setTimeout(() => { if (contact) showContactSheet(); else if (!isNativeApp()) buyAccess(); }, 600);
 }
-import { switchTab } from './nav.js?v=56';
-import { renderSearchResults, search } from './search.js?v=56';
-import { createPlaylistFlow, loadPlaylists, showAddToPlaylistModal } from './playlists.js?v=56';
-import { loadDiscover, refreshDiscover, renderDiscoverTracks } from './rails-discover.js?v=56';
-import { filterG100Albums, loadG100, showG100PlaylistTracks } from './rails-g100.js?v=56';
-import { loadNewReleases } from './rails-newreleases.js?v=56';
-import { loadSuggestedForYou } from './rails-suggested.js?v=56';
-import { initMobHero } from './hero.js?v=56';
-import { loadHomeShelves } from './rails-g100.js?v=56';
-import { closeModal, initMediaSession, playTrack, sendStreamEvent, stepQueue, trackFailed, trackPlayedOk, updateMediaSessionPosition, updatePlayerModal, updateProgress } from './player.js?v=56';
-import { openAlbumForTrack, showAlbumTracksModal, showArtistTracks } from './cards.js?v=56';
-import { initRouter, pushOverlay } from './router.js?v=56';
-import { initMaddie } from './maddie.js?v=56';
-import { initContinue } from './continue.js?v=56';
-import { loadGlobalFavourites } from './rails-globalfav.js?v=56';
-import { maybeShowWelcome, showWelcome } from './welcome.js?v=56';
+import { switchTab } from './nav.js?v=57';
+import { renderSearchResults, search } from './search.js?v=57';
+import { createPlaylistFlow, loadPlaylists, showAddToPlaylistModal } from './playlists.js?v=57';
+import { loadDiscover, refreshDiscover, renderDiscoverTracks } from './rails-discover.js?v=57';
+import { filterG100Albums, loadG100, showG100PlaylistTracks } from './rails-g100.js?v=57';
+import { loadNewReleases } from './rails-newreleases.js?v=57';
+import { loadSuggestedForYou } from './rails-suggested.js?v=57';
+import { initMobHero } from './hero.js?v=57';
+import { loadHomeShelves } from './rails-g100.js?v=57';
+import { closeModal, initMediaSession, playTrack, sendStreamEvent, stepQueue, trackFailed, trackPlayedOk, updateMediaSessionPosition, updatePlayerModal, updateProgress } from './player.js?v=57';
+import { openAlbumForTrack, showAlbumTracksModal, showArtistTracks } from './cards.js?v=57';
+import { initRouter, pushOverlay } from './router.js?v=57';
+import { initMaddie } from './maddie.js?v=57';
+import { initContinue } from './continue.js?v=57';
+import { loadGlobalFavourites } from './rails-globalfav.js?v=57';
+import { maybeShowWelcome, showWelcome } from './welcome.js?v=57';
 
 // ===== Tab Navigation =====
     document.querySelectorAll('.tab-button').forEach(btn => {
@@ -475,25 +475,7 @@ import { maybeShowWelcome, showWelcome } from './welcome.js?v=56';
       const artist = getArtistField(f) || '';
       const url = `${window.location.origin}/?t=${encodeURIComponent(track.recordId)}`;
       const text = `${title}${artist ? ` — ${artist}` : ''} on MAD Music`;
-      // Inside the store apps: the phone's own share sheet (@capacitor/share, 2026-09-29). The
-      // web view's navigator.share is missing on Android and patchy on iOS, and a real native
-      // sheet is one of the things Apple's reviewers look for. Only builds that carry the plugin
-      // report it available, so older app builds fall through to the web path below.
-      const cap = window.Capacitor;
-      if (cap?.isNativePlatform?.() && cap.isPluginAvailable?.('Share')) {
-        try { await cap.Plugins.Share.share({ title, text, url, dialogTitle: 'Share this track' }); return; }
-        catch (err) { if (/cancel/i.test(String(err?.message || err))) return; }
-      }
-      if (navigator.share) {
-        try { await navigator.share({ title, text, url }); return; }
-        catch (err) { if (err?.name === 'AbortError') return; }
-      }
-      try {
-        await navigator.clipboard.writeText(url);
-        showToast('Link copied — paste it anywhere', 'success');
-      } catch {
-        prompt('Copy this link:', url);
-      }
+      shareLink({ title, text, url, dialogTitle: 'Share this track' });
     });
 
     // Stream events

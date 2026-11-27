@@ -1,11 +1,12 @@
 // Home rail: G100 albums + curated playlists (mobile).
 
-import { elements, state } from './state.js?v=56';
-import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, hasValidAudio } from './fields.js?v=56';
-import { showAlbumTracksModal, renderAlbumTileGrid } from './cards.js?v=56';
-import { closeModal, playTrack } from './player.js?v=56';
-import { pushOverlay } from './router.js?v=56';
-import { loadArtistBioMobile } from './search.js?v=56';
+import { elements, state } from './state.js?v=57';
+import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, hasValidAudio } from './fields.js?v=57';
+import { showAlbumTracksModal, renderAlbumTileGrid } from './cards.js?v=57';
+import { closeModal, playTrack } from './player.js?v=57';
+import { pushOverlay } from './router.js?v=57';
+import { shareLink } from './util.js?v=57';
+import { loadArtistBioMobile } from './search.js?v=57';
 
 // "MAD-About-Oliver-Mtukudzi" → "Oliver Mtukudzi"; '' for non-MAD-About names.
 function artistFromMadAbout(name) {
@@ -238,6 +239,7 @@ export async function showG100PlaylistTracks(playlistName) {
           <div class="bottom-sheet-header">${escapeHtml(playlistName)}</div>
           <div class="mobile-artist-bio" hidden></div>
           <p style="text-align:center;color:var(--text-secondary);margin-bottom:16px;">${tracks.length} track${tracks.length !== 1 ? 's' : ''}</p>
+          <button class="btn btn-secondary" data-share-playlist style="width:100%;margin-bottom:12px;">Share this playlist</button>
           ${tracks.map((t, idx) => {
             const fields = t.fields;
             return `<button class="bottom-sheet-option" data-idx="${idx}">${escapeHtml(fields['Track Name'] || 'Unknown Track')}<span style="display:block;font-size:11px;color:var(--text-muted);margin-top:2px;">${escapeHtml(fields['Album Artist'] || '')}</span></button>`;
@@ -250,6 +252,17 @@ export async function showG100PlaylistTracks(playlistName) {
         const bioArtist = artistFromMadAbout(playlistName);
         const bioBox = elements.bottomSheet.querySelector('.mobile-artist-bio');
         if (bioArtist && bioBox && window.__ARTIST_BIO !== false) loadArtistBioMobile(bioArtist, bioBox);
+
+        // /?pl=<name> shows the playlist's cover when pasted and opens this sheet (client, 2026-11-27).
+        elements.bottomSheet.querySelector('[data-share-playlist]')?.addEventListener('click', () => {
+          const label = playlistName.replace(/[-_]+/g, ' ').trim();   // "MAD-About-X" reads "MAD About X"
+          shareLink({
+            title: label,
+            text: `${label} — playlist on MAD Music`,
+            url: `${window.location.origin}/?${new URLSearchParams({ pl: playlistName })}`,
+            dialogTitle: 'Share this playlist'
+          });
+        });
 
         elements.bottomSheet.querySelectorAll('[data-idx]').forEach(btn => {
           btn.addEventListener('click', () => {
