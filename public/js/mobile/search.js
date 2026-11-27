@@ -1,8 +1,8 @@
 // Catalogue search for the mobile app.
 
-import { elements, state } from './state.js?v=56';
-import { groupTracksByAlbum, hasValidArtwork, hasValidAudio, escapeHtml } from './fields.js?v=56';
-import { openFullAlbum, renderAlbumTileGrid } from './cards.js?v=56';
+import { elements, state } from './state.js?v=57';
+import { groupTracksByAlbum, hasValidArtwork, hasValidAudio, escapeHtml } from './fields.js?v=57';
+import { openFullAlbum, renderAlbumTileGrid } from './cards.js?v=57';
 
 export async function search(query) {
       // Needs one word of 3+ letters — the server answers shorter searches with nothing (they

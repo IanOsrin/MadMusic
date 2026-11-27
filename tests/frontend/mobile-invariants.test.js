@@ -301,3 +301,25 @@ describe('phone: a shared curated-playlist link opens the playlist (2026-11-27)'
     expect(mobileJs).toMatch(/\['t', 'al', 'pl', /);
   });
 });
+
+// The share icon on desktop covers needs a mouse; on the phone an album and a curated
+// playlist each carry a Share button that hands the same links to the phone's share sheet.
+describe('phone: albums and curated playlists can be shared (2026-11-27)', () => {
+  it('one share helper: store-app sheet, then the browser sheet, then copy the link', () => {
+    const at = mobileJs.indexOf('export async function shareLink(');
+    const body = mobileJs.slice(at, at + 900);
+    expect(body).toMatch(/cap\.Plugins\.Share\.share\(/);
+    expect(body).toMatch(/navigator\.share\(/);
+    expect(body).toMatch(/clipboard\.writeText\(url\)/);
+  });
+
+  it('the album page shares /?al=…&ar=… and only for a real album', () => {
+    expect(mobileJs).toMatch(/const shareable = kind === 'ALBUM' && count > 0/);
+    expect(mobileJs).toMatch(/new URLSearchParams\(\{ al: album\.title/);
+  });
+
+  it('the curated playlist sheet shares /?pl=<name>', () => {
+    expect(mobileJs).toMatch(/data-share-playlist/);
+    expect(mobileJs).toMatch(/new URLSearchParams\(\{ pl: playlistName \}\)/);
+  });
+});

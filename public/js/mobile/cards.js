@@ -1,12 +1,12 @@
 // Album/track card builders + their modals for the mobile app.
 
-import { elements, state } from './state.js?v=56';
-import { escapeHtml, getAlbumArtist, getAlbumField, getArtistField, getArtworkUrl, getGenreField, getTitleField } from './fields.js?v=56';
-import { switchTab } from './nav.js?v=56';
-import { search } from './search.js?v=56';
-import { closeModal, playTrack, renderPlayerQueue } from './player.js?v=56';
-import { pushOverlay, replaceOverlay } from './router.js?v=56';
-import { showToast } from './util.js?v=56';
+import { elements, state } from './state.js?v=57';
+import { escapeHtml, getAlbumArtist, getAlbumField, getArtistField, getArtworkUrl, getGenreField, getTitleField } from './fields.js?v=57';
+import { switchTab } from './nav.js?v=57';
+import { search } from './search.js?v=57';
+import { closeModal, playTrack, renderPlayerQueue } from './player.js?v=57';
+import { pushOverlay, replaceOverlay } from './router.js?v=57';
+import { shareLink, showToast } from './util.js?v=57';
 
 // ── Shared album tile (the New Releases / G100 look) ─────────────────────────
 // One square-cover tile: first tap reveals the title/artist overlay, second tap
@@ -174,6 +174,9 @@ export function showAlbumTracksModal(album, { refresh = false } = {}) {
       const art = album.artwork || '/img/placeholder.png';
       const kind = album.kind || (album.artist === 'My playlist' ? 'PLAYLIST' : 'ALBUM');
       const count = album.tracks.length;
+      // An album can be shared (client, 2026-11-27): /?al=<title>&ar=<artist> shows its cover when
+      // pasted and opens this page. Artist pages and a member's own playlists have other links.
+      const shareable = kind === 'ALBUM' && count > 0 && !!album.title;
       elements.bottomSheet.innerHTML = `
         <div class="alb-hero">
           <img class="alb-hero-bg" src="${escapeHtml(art)}" alt="" aria-hidden="true" onerror="this.remove()">
@@ -187,8 +190,10 @@ export function showAlbumTracksModal(album, { refresh = false } = {}) {
             </div>
           </div>
         </div>
+        ${shareable ? '<div class="pl-actions">' : ''}
         ${count ? `<button type="button" class="alb-play" data-play-all>
           <svg width="13" height="14" viewBox="0 0 13 14" fill="currentColor" aria-hidden="true"><path d="M2 1.6 12 7 2 12.4z"/></svg>Play</button>` : ''}
+        ${shareable ? '<button type="button" class="pl-art-btn" data-share-album>Share</button></div>' : ''}
         ${album.loading ? '<div class="alb-loading" aria-live="polite"><span class="alb-spinner" aria-hidden="true"></span>Loading songs…</div>' : ''}
         ${album.failed ? '<div class="alb-loading">This album couldn’t be loaded — please try again.</div>' : ''}
         <div class="alb-tracks">
@@ -248,6 +253,15 @@ export function showAlbumTracksModal(album, { refresh = false } = {}) {
       // The artist's name in an album header opens that artist's songs.
       elements.bottomSheet.querySelector('.alb-artist-link')?.addEventListener('click', () => showArtistTracks(album.artist));
       elements.bottomSheet.querySelector('[data-play-all]')?.addEventListener('click', () => playFrom(0));
+      elements.bottomSheet.querySelector('[data-share-album]')?.addEventListener('click', () => {
+        const qs = new URLSearchParams({ al: album.title, ...(album.artist ? { ar: album.artist } : {}) });
+        shareLink({
+          title: album.title,
+          text: `${album.title}${album.artist ? ` — ${album.artist}` : ''} on MAD Music`,
+          url: `${window.location.origin}/?${qs}`,
+          dialogTitle: 'Share this album'
+        });
+      });
       elements.bottomSheet.querySelectorAll('[data-track-index]').forEach(btn => {
         btn.addEventListener('click', () => playFrom(parseInt(btn.dataset.trackIndex)));
       });

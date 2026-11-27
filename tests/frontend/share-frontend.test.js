@@ -42,7 +42,10 @@ describe('mobile share wiring', () => {
   it('player modal has the share button with a native-sheet handler', () => {
     expect(mobileHtml).toMatch(/id="share-track-btn"/);
     expect(mobileMain).toMatch(/share-track-btn/);
-    expect(mobileMain).toMatch(/navigator\.share/);
+    // The sheet itself lives in util.js shareLink, shared with the album and playlist buttons.
+    expect(mobileMain).toMatch(/shareLink\(\{ title, text, url, dialogTitle: 'Share this track' \}\)/);
+    const util = readFileSync(join(root, 'public', 'js', 'mobile', 'util.js'), 'utf8');
+    expect(util).toMatch(/navigator\.share/);
   });
 
   it('mobile handles the /?t= deep link via __SHARE_TRACK + public /api/album?cat=', () => {
