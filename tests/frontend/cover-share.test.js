@@ -35,6 +35,12 @@ describe('share icon on covers', () => {
     expect(appHtml).toMatch(/window\.openPublicPlaylist = openPublicPlaylist/);
   });
 
+  it('the album page has its own Share button, sharing the album it shows', () => {
+    expect(appHtml).toMatch(/id="shareAlbumBtn"/);
+    expect(js).toMatch(/closest\('#shareAlbumBtn'\)/);
+    expect(js).toMatch(/getElementById\('playlistDetailTitle'\)/);
+  });
+
   it('a click on the icon never opens or plays the album (capture phase, fully stopped)', () => {
     expect(js).toMatch(/stopImmediatePropagation\(\)/);
     expect(js).toMatch(/addEventListener\('click', onActivate, true\)/);
