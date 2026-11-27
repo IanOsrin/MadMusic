@@ -246,7 +246,14 @@ describe('a banner song plays on through its own album', () => {
     expect(stream).toMatch(/res\.json\([\s\S]{0,200}catalogue, albumTitle, albumArtist/);
   });
   it('phone: the track banner plays inside its album, with Now Playing open', () => {
-    expect(extractFn(read('hero.js'), 'editorialAction')).toMatch(/playSongInAlbum\(track, it\.title \|\| 'Featured'\)/);
+    expect(extractFn(read('hero.js'), 'editorialAction')).toMatch(/playSongInAlbum\(track, d\.album \|\| it\.title \|\| 'Featured'\)/);
+    // The banner song shows its OWN artist and album (it.track from the banner list), not
+    // "Unknown Artist / Unknown Album" (Ian, 2026-11-27).
+    const act = extractFn(read('hero.js'), 'editorialAction');
+    expect(act).toMatch(/const d = it\.track \|\| \{\}/);
+    expect(act).toMatch(/'Album Title': d\.album/);
+    expect(act).toMatch(/'Reference Catalogue Number': d\.catalogue/);
+    expect(readFileSync(join(root, 'routes', 'featured-editorial.js'), 'utf8')).toMatch(/item\.track = \{ title: m\.title, artist: m\.artist, album: m\.album/);
     const q = extractFn(read('cards.js'), 'queueTrackAlbum');
     expect(q).toMatch(/\/api\/track\/' \+ encodeURIComponent\(track\.recordId\) \+ '\/container'/);
     expect(q).toMatch(/currentIndex: idx/);
