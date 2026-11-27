@@ -2442,6 +2442,18 @@
     /* Share/Export/Import Playlist Modals */
     .share-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:150;}
     .share-modal-overlay.open{display:flex;}
+    /* Share icon on a cover — shown only while the cover is hovered (js/cover-share.js) */
+    .cover-share-host{position:relative;}
+    .cover-share-btn{position:absolute;top:8px;right:8px;z-index:5;width:30px;height:30px;border-radius:50%;
+      display:flex;align-items:center;justify-content:center;cursor:pointer;
+      background:rgba(11,11,16,.78);color:#fff;border:1px solid rgba(255,255,255,.28);
+      opacity:0;transform:scale(.9);transition:opacity .15s ease,transform .15s ease,background .15s ease;}
+    .cover-share-host:hover > .cover-share-btn,.cover-share-btn:focus-visible{opacity:1;transform:scale(1);}
+    .cover-share-btn:hover{background:var(--accent);border-color:var(--accent);}
+    /* New Releases keeps its NEW badge top-right, so the icon sits top-left there */
+    .nr-grid .cover-share-btn{right:auto;left:8px;}
+    .playlist-album-thumb > .cover-share-btn{top:3px;right:3px;width:22px;height:22px;}
+    .playlist-album-thumb > .cover-share-btn svg{width:11px;height:11px;}
     /* Social share row (playlist share modal + generic share popover) */
     .share-social-row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px;}
     .share-social-btn{

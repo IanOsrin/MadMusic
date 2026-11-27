@@ -73,7 +73,11 @@ describe('the filter is wired where it must be', () => {
   const routeBody = (text, marker) => { const at = text.indexOf(marker); return text.slice(at, text.indexOf('\n});', at)) }
 
   it('is applied to album (and so artist) pages', async () => {
-    expect(routeBody(await src('../../routes/catalog/discovery.js'), "router.get('/album'")).toMatch(/recordIsVisible/)
+    // The /album route's lookup lives in findAlbumItems (shared with the album share link).
+    const text = await src('../../routes/catalog/discovery.js')
+    expect(routeBody(text, "router.get('/album'")).toMatch(/findAlbumItems\(/)
+    const at = text.indexOf('export async function findAlbumItems')
+    expect(text.slice(at, text.indexOf('\n}\n', at))).toMatch(/recordIsVisible/)
   })
   it('is applied to random songs (shuffle refills, random rails)', async () => {
     expect(routeBody(await src('../../routes/catalog/discovery.js'), "router.get('/random-songs'")).toMatch(/recordIsVisible/)

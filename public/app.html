@@ -48,8 +48,8 @@
        the page must never flash white-with-purple-links. Inline floor styles keep
        a failed render dark, and the onerror retries the sheet once it recovers. -->
   <style>html{background:#0b0b10;color:#e8e8ee}body{background:#0b0b10}a{color:inherit}</style>
-  <link rel="stylesheet" href="/css/app.css?v=13"
-        onerror="var l=this;setTimeout(function(){l.onerror=null;l.href='/css/app.css?v=13&r='+Date.now();},1500)">
+  <link rel="stylesheet" href="/css/app.css?v=14"
+        onerror="var l=this;setTimeout(function(){l.onerror=null;l.href='/css/app.css?v=14&r='+Date.now();},1500)">
 </head>
 <body>
   <!-- Crawlable page heading (visually hidden — the app shell has no static H1) -->
@@ -7149,6 +7149,8 @@
   <script src="/js/mad-mixer-links.js?v=1"></script>
   <!-- Help panel: left-menu "Help" → #modalHelp (guide + Contact us). -->
   <script src="/js/help.js?v=1"></script>
+  <!-- Share icon on album covers (hover); opens the existing share pop-up. -->
+  <script src="/js/cover-share.js?v=1"></script>
 
   <script>
   /* ── Ringtone scissors button — global wiring ────────────────────────────────

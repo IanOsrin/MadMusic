@@ -16,6 +16,7 @@ import contactRouter from './routes/contact.js';
 import { isMixerOnly } from './lib/mixer-plans.js';
 import playlistsRouter from './routes/playlists.js';
 import catalogRouter from './routes/catalog.js';
+import { findAlbumItems } from './routes/catalog/discovery.js';
 import libraryRouter from './routes/library.js';
 import accountRouter from './routes/account.js';
 import streamRouter, { isContainerRedirectRequest } from './routes/stream.js';
@@ -44,7 +45,7 @@ import { isPgEnabled, closePgPool } from './lib/pg.js';
 import { METADATA_SOURCE } from './lib/metadata-source.js';
 import { loadAccessTokens } from './lib/token-store.js';
 import { loadPlaylistByShareId } from './lib/playlist-store.js';
-import { getTrackShareMeta, buildOgTags, inlineJson } from './lib/share-meta.js';
+import { getTrackShareMeta, albumShareMetaFromItems, buildOgTags, inlineJson } from './lib/share-meta.js';
 import { bumpTaster, readTasterStats } from './lib/taster-stats.js';
 import { resolveRequestOrigin } from './lib/http.js';
 import { createPrecompressedStatic } from './lib/precompressed-static.js';
@@ -935,8 +936,8 @@ app.get('/api/shared-playlists/:shareId', async (req, res) => {
 });
 
 // ── Social share landing (2026-07-06) ────────────────────────────────────────
-// Share URLs are the app itself: /?t=<recordId> (track) and /?share=<shareId>
-// (playlist, pre-existing). Social crawlers don't run JS, so when one of those
+// Share URLs are the app itself: /?t=<recordId> (track), /?al=<album>&ar=<artist>
+// (album) and /?share=<shareId> (playlist, pre-existing). Social crawlers don't run JS, so when one of those
 // params is present we inject server-rendered OG/Twitter tags into the app
 // HTML — the link unfurls with art + title on Facebook/WhatsApp/X/iMessage.
 // For humans the same page boots the app (guest mode gives visitors 30 s
@@ -945,7 +946,10 @@ app.get('/api/shared-playlists/:shareId', async (req, res) => {
 async function sendShareLanding(req, res, filename) {
   const trackId = String(req.query?.t || '').trim();
   const shareId = normalizeShareId(String(req.query?.share || ''));
-  if (!trackId && !shareId) return false;
+  // Album share link (2026-11-27): /?al=<album title>&ar=<artist> — the share icon on covers.
+  const albumTitle  = trackId ? '' : String(req.query?.al || '').trim().slice(0, 200);
+  const albumArtist = String(req.query?.ar || '').trim().slice(0, 200);
+  if (!trackId && !shareId && !albumTitle) return false;
 
   let ogBlock = '';
   let bootstrap = null;
@@ -963,6 +967,25 @@ async function sendShareLanding(req, res, filename) {
           audio: GUEST_PREVIEW_ENABLED ? `${origin}/api/preview/${encodeURIComponent(meta.recordId)}` : ''
         });
         bootstrap = { kind: 'track', ...meta };
+      }
+    } else if (albumTitle) {
+      // Same lookup (and caches) as GET /api/album. A cover's artist can be a song's artist
+      // rather than the album's, so fall back to the title alone.
+      let found = albumArtist ? await findAlbumItems({ title: albumTitle, artist: albumArtist, limit: 200 }) : null;
+      if (!found?.response?.items?.length) found = await findAlbumItems({ title: albumTitle, limit: 200 });
+      const meta = albumShareMetaFromItems(found?.response?.items);
+      if (meta) {
+        const qs = new URLSearchParams({ al: albumTitle, ...(albumArtist ? { ar: albumArtist } : {}) });
+        ogBlock = buildOgTags({
+          type: 'music.album',
+          url: `${origin}/?${qs}`,
+          title: meta.albumArtist ? `${meta.album} — ${meta.albumArtist}` : meta.album,
+          description: `Listen to the album ${meta.album}${meta.albumArtist ? ` by ${meta.albumArtist}` : ''} on MAD Music — African music, streamed.`,
+          image: meta.artworkUrl
+        });
+        // No recordId: the pages open the album (they key off catalogue) and skip the
+        // one-song "taster" card (it keys off recordId).
+        bootstrap = { kind: 'album', ...meta };
       }
     } else if (shareId) {
       const playlist = await loadPlaylistByShareId(shareId);
