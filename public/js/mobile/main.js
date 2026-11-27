@@ -2,12 +2,12 @@
 // holds the DOM event wiring + drag/search state + init(), and exposes the
 // inline on*-handlers on window. All app logic lives in the mobile/*.js modules.
 
-import { elements, state } from './state.js?v=55';
-import { showToast } from './util.js?v=55';
-import { getArtistField, getArtworkUrl, getAudioUrl, getTitleField, getYearField, hasValidArtwork } from './fields.js?v=55';
+import { elements, state } from './state.js?v=56';
+import { showToast } from './util.js?v=56';
+import { getArtistField, getArtworkUrl, getAudioUrl, getTitleField, getYearField, hasValidArtwork } from './fields.js?v=56';
 // auth.js is version-stamped: a fresh main.js importing a stale cached auth.js
 // (missing the startTrial export) would break the whole module graph.
-import { buyAccess, checkStoredCode, deleteAccountFlow, enterGuestMode, isNativeApp, logout, setAccessToken, showContactSheet, startTrial, updateAuthUI } from './auth.js?v=55';
+import { buyAccess, checkStoredCode, deleteAccountFlow, enterGuestMode, isNativeApp, logout, setAccessToken, showContactSheet, startTrial, updateAuthUI } from './auth.js?v=56';
 
 // Links from MAD emails: ?buy=1 opens the plans (not inside the store app — policy),
 // ?contact=1 opens "Contact us". The param is dropped from the address bar either way.
@@ -20,22 +20,22 @@ function handleEmailLinks() {
   window.history.replaceState({}, document.title, window.location.pathname + (q ? '?' + q : ''));
   setTimeout(() => { if (contact) showContactSheet(); else if (!isNativeApp()) buyAccess(); }, 600);
 }
-import { switchTab } from './nav.js?v=55';
-import { renderSearchResults, search } from './search.js?v=55';
-import { createPlaylistFlow, loadPlaylists, showAddToPlaylistModal } from './playlists.js?v=55';
-import { loadDiscover, refreshDiscover, renderDiscoverTracks } from './rails-discover.js?v=55';
-import { filterG100Albums, loadG100 } from './rails-g100.js?v=55';
-import { loadNewReleases } from './rails-newreleases.js?v=55';
-import { loadSuggestedForYou } from './rails-suggested.js?v=55';
-import { initMobHero } from './hero.js?v=55';
-import { loadHomeShelves } from './rails-g100.js?v=55';
-import { closeModal, initMediaSession, playTrack, sendStreamEvent, stepQueue, trackFailed, trackPlayedOk, updateMediaSessionPosition, updatePlayerModal, updateProgress } from './player.js?v=55';
-import { openAlbumForTrack, showAlbumTracksModal, showArtistTracks } from './cards.js?v=55';
-import { initRouter, pushOverlay } from './router.js?v=55';
-import { initMaddie } from './maddie.js?v=55';
-import { initContinue } from './continue.js?v=55';
-import { loadGlobalFavourites } from './rails-globalfav.js?v=55';
-import { maybeShowWelcome, showWelcome } from './welcome.js?v=55';
+import { switchTab } from './nav.js?v=56';
+import { renderSearchResults, search } from './search.js?v=56';
+import { createPlaylistFlow, loadPlaylists, showAddToPlaylistModal } from './playlists.js?v=56';
+import { loadDiscover, refreshDiscover, renderDiscoverTracks } from './rails-discover.js?v=56';
+import { filterG100Albums, loadG100, showG100PlaylistTracks } from './rails-g100.js?v=56';
+import { loadNewReleases } from './rails-newreleases.js?v=56';
+import { loadSuggestedForYou } from './rails-suggested.js?v=56';
+import { initMobHero } from './hero.js?v=56';
+import { loadHomeShelves } from './rails-g100.js?v=56';
+import { closeModal, initMediaSession, playTrack, sendStreamEvent, stepQueue, trackFailed, trackPlayedOk, updateMediaSessionPosition, updatePlayerModal, updateProgress } from './player.js?v=56';
+import { openAlbumForTrack, showAlbumTracksModal, showArtistTracks } from './cards.js?v=56';
+import { initRouter, pushOverlay } from './router.js?v=56';
+import { initMaddie } from './maddie.js?v=56';
+import { initContinue } from './continue.js?v=56';
+import { loadGlobalFavourites } from './rails-globalfav.js?v=56';
+import { maybeShowWelcome, showWelcome } from './welcome.js?v=56';
 
 // ===== Tab Navigation =====
     document.querySelectorAll('.tab-button').forEach(btn => {
@@ -170,6 +170,17 @@ import { maybeShowWelcome, showWelcome } from './welcome.js?v=55';
     // GUESTS get the taster hero first — cover, title, one giant play button —
     // because the link that brought them promised "listen to this song".
     async function handleShareDeepLink() {
+      // A shared curated-playlist link (/mobile?pl=<name>, from the desktop share icon):
+      // the server names the playlist in __SHARE_PLAYLIST; open its sheet, as a tap on its
+      // cover does. /api/public-playlists is public — works for guests and members alike.
+      const sp = window.__SHARE_PLAYLIST;
+      if (sp && sp.name) {
+        // Clean the URL FIRST so the sheet's history entry isn't clobbered.
+        window.history.replaceState({}, document.title, window.location.pathname);
+        showG100PlaylistTracks(sp.name);
+        return;
+      }
+
       const st = window.__SHARE_TRACK;
       if (!st || !st.catalogue) return;
       const campaign = ((new URLSearchParams(window.location.search)).get('utm_campaign') || 'share')
