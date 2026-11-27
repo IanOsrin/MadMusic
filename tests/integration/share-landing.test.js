@@ -141,3 +141,37 @@ describe('GET /?al=<album>&ar=<artist> (album share landing)', () => {
     expect(res.text).not.toContain('window.__SHARE_TRACK=');
   });
 });
+
+// Curated playlist share link (2026-11-27): /?pl=<playlist name>. The cached playlist list
+// (the one the rails read) is pre-seeded, so no catalogue read is attempted.
+describe('GET /?pl=<name> (curated playlist share landing)', () => {
+  beforeAll(async () => {
+    const { getSwrCacheByName } = await import('../../lib/swr-cache.js');
+    getSwrCacheByName('publicPlaylistList').cache.set('list', {
+      value: { ok: true, playlists: [
+        { name: 'MAD-About-<Test>', trackCount: 12, imageUrl: 'https://s3.example.com/artwork/pl_300.webp', imageUrlFull: 'https://s3.example.com/artwork/pl.jpg' }
+      ] },
+      storedAt: Date.now()
+    });
+  });
+
+  it('injects escaped OG tags with the playlist cover and a readable name', async () => {
+    const res = await request(app).get('/?pl=' + encodeURIComponent('mad-about-<test>'));
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('music.playlist');
+    expect(res.text).toContain('content="MAD About &lt;Test&gt; — playlist on MAD Music"');
+    expect(res.text).toContain('https://s3.example.com/artwork/pl.jpg');
+  });
+
+  it('tells the page which playlist to open, script-safe', async () => {
+    const res = await request(app).get('/?pl=' + encodeURIComponent('MAD-About-<Test>'));
+    expect(res.text).toContain('window.__SHARE_PLAYLIST={"name":"MAD-About-\\u003cTest>"');
+    expect(res.text).not.toContain('window.__SHARE_TRACK=');
+  });
+
+  it('serves the plain app for a playlist that is not in the list (never breaks)', async () => {
+    const res = await request(app).get('/?pl=Nope');
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('window.__SHARE_PLAYLIST=');
+  });
+});

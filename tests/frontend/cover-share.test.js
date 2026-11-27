@@ -10,7 +10,7 @@ const appHtml = readFileSync(join(root, 'public', 'app.html'), 'utf8');
 const appCss = readFileSync(join(root, 'public', 'css', 'app.css'), 'utf8');
 const js = readFileSync(join(root, 'public', 'js', 'cover-share.js'), 'utf8');
 
-describe('share icon on album covers', () => {
+describe('share icon on covers', () => {
   it('desktop page loads the module', () => {
     expect(appHtml).toMatch(/<script src="\/js\/cover-share\.js\?v=\d+"><\/script>/);
   });
@@ -19,6 +19,20 @@ describe('share icon on album covers', () => {
     expect(js).toMatch(/window\.MADShare\.share\(/);
     expect(js).toMatch(/'\/\?al=' \+ encodeURIComponent\(album\.title\)/);
     expect(js).toMatch(/'&ar=' \+ encodeURIComponent\(album\.artist\)/);
+  });
+
+  it('songs share the song link and curated playlists share /?pl=<name>', () => {
+    expect(js).toMatch(/'\/\?t=' \+ encodeURIComponent\(id\)/);
+    expect(js).toMatch(/'\/\?pl=' \+ encodeURIComponent\(name\)/);
+    expect(js).toMatch(/\.g100-playlist-card\[data-name\]/);
+    // New Releases cards carry a record id but are albums — they must not share as songs.
+    expect(js).toMatch(/card\.closest\('\.nr-grid'\)/);
+  });
+
+  it('a shared playlist link opens the playlist page through the one shared opener', () => {
+    expect(js).toMatch(/window\.__SHARE_PLAYLIST/);
+    expect(js).toMatch(/window\.openPublicPlaylist\(sp\.name\)/);
+    expect(appHtml).toMatch(/window\.openPublicPlaylist = openPublicPlaylist/);
   });
 
   it('a click on the icon never opens or plays the album (capture phase, fully stopped)', () => {

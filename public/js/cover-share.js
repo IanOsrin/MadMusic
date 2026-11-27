@@ -1,55 +1,104 @@
 /* ── Share icon on covers (client, 2026-11-27) ────────────────────────────────
-   "Hovering over any icon, e.g. an album cover, must show a share icon which lets
-   the user share a link to that item."
+   "Hovering over any icon, e.g. an album cover, playlist link, must show a share icon
+   which lets the user share a link to that item."
 
-   Step 1: ALBUM covers. One delegated listener adds a small share button to an
-   album cover the first time the mouse reaches it; CSS (app.css, .cover-share-btn)
-   shows it only while the cover is hovered. A click opens the site's existing share
-   pop-up (window.MADShare) with the album's link — it never opens or plays the album.
+   One delegated listener adds a small share button to a cover the first time the mouse
+   reaches it; CSS (app.css, .cover-share-btn) shows it only while the cover is hovered.
+   A click opens the site's existing share pop-up (window.MADShare) with the item's link —
+   it never opens or plays the item.
 
-   The link is /?al=<album title>&ar=<artist>. The server (sendShareLanding in server.js)
-   adds the cover and title for WhatsApp/Facebook previews and tells the page which album
-   to open, so the link lands straight on the album — on the phone site too.
+   What a cover shares:
+     album    → /?al=<album title>&ar=<artist>
+     song     → /?t=<recordId>            (the song link the player bar already shares)
+     playlist → /?pl=<playlist name>      (curated playlists: Themes, Playlists rails)
+   For each, the server (sendShareLanding in server.js) adds the cover and title for
+   WhatsApp/Facebook previews and tells the page what to open.
 
    Desktop only: app.html is the desktop page, and a touch screen has no hover.
-   A new kind of album cover needs one line in SURFACES. */
+   A new kind of cover needs one entry in SURFACES. */
 (function () {
   'use strict';
-
-  // card: the element that knows the album. host: the cover inside it that gets the icon
-  // ('' = the card itself). read: where the album's title and artist come from.
-  var SURFACES = [
-    // Front-page rails (New Releases, Trending, Discover): the cover itself opens the album.
-    { card: '.trending-artwork[data-album], .random-artwork[data-album]', host: '', read: fromData },
-    { card: '.card',                          host: '.cover-wrap',          read: fromText('h3', '.card-artist') },
-    { card: '.release-card[data-album]',      host: '',                     read: fromData },
-    { card: '.random-card[data-album]',       host: '.random-artwork',      read: fromData },
-    { card: '.suggested-card[data-album]',    host: '.trending-artwork',    read: fromData },
-    { card: '.similar-album-card[data-album]', host: '.similar-album-thumb', read: fromData },
-    { card: '.playlist-album-item',           host: '.playlist-album-thumb', read: fromText('.playlist-album-name', '.playlist-album-artist') }
-  ];
 
   function decode(s) {
     s = String(s || '');
     try { return decodeURIComponent(s); } catch (e) { return s; }   // some cards store it encoded
   }
-  function fromData(card) {
-    return { title: decode(card.dataset.album).trim(), artist: decode(card.dataset.artist).trim() };
+  function text(card, sel) {
+    var el = card.querySelector(sel);
+    return el ? (el.textContent || '').trim() : '';
   }
-  function fromText(titleSel, artistSel) {
-    return function (card) {
-      var t = card.querySelector(titleSel), a = card.querySelector(artistSel);
-      return { title: t ? (t.textContent || '').trim() : '', artist: a ? (a.textContent || '').trim() : '' };
-    };
+
+  // A song card's recordId: on the card, or inside a play button's onclick.
+  function songId(card) {
+    var id = card.getAttribute('data-record-id');
+    if (id) return id;
+    var btn = card.querySelector('[onclick*="playSong"]');
+    var m = btn && (btn.getAttribute('onclick') || '').match(/playSong\(\s*['"]([^'"]+)['"]/);
+    return m ? m[1] : '';
   }
+
+  function albumFromData(card) {
+    return { kind: 'album', title: decode(card.dataset.album).trim(), artist: decode(card.dataset.artist).trim() };
+  }
+  function albumFromText(titleSel, artistSel) {
+    return function (card) { return { kind: 'album', title: text(card, titleSel), artist: text(card, artistSel) }; };
+  }
+
+  // card: the element that knows the item. host: the cover inside it that gets the icon
+  // ('' = the card itself). read: what the cover shares — or null when this entry doesn't
+  // apply after all, and the next one is tried. First match wins.
+  var SURFACES = [
+    // Song cards (Trending, Listen to Songs, Singles). New Releases cards are albums, and a
+    // Suggested for You card has no song behind it — both fall through to the album entries.
+    { card: '.trending-card, .random-card', host: '.trending-artwork, .random-artwork', read: function (card) {
+        if (card.closest('.nr-grid') || card.matches('.suggested-card')) return null;
+        var id = songId(card);
+        if (!id) return null;
+        return { kind: 'song', id: id,
+                 title: text(card, '.trending-title, .random-title'),
+                 artist: text(card, '.trending-artist, .random-artist') };
+      } },
+    // Curated playlists (Themes, Playlists rails).
+    { card: '.g100-playlist-card[data-name]', host: '.g100-playlist-art', read: function (card) {
+        return { kind: 'playlist', title: decode(card.dataset.name).trim() };
+      } },
+    // Albums. Front-page rails where the cover itself opens the album (New Releases):
+    { card: '.trending-artwork[data-album], .random-artwork[data-album]', host: '', read: albumFromData },
+    { card: '.card',                          host: '.cover-wrap',          read: albumFromText('h3', '.card-artist') },
+    { card: '.release-card[data-album]',      host: '',                     read: albumFromData },
+    { card: '.random-card[data-album]',       host: '.random-artwork',      read: albumFromData },
+    { card: '.suggested-card[data-album]',    host: '.trending-artwork',    read: albumFromData },
+    { card: '.similar-album-card[data-album]', host: '.similar-album-thumb', read: albumFromData },
+    { card: '.playlist-album-item',           host: '.playlist-album-thumb', read: albumFromText('.playlist-album-name', '.playlist-album-artist') }
+  ];
 
   function albumUrl(album) {
     var url = window.location.origin + '/?al=' + encodeURIComponent(album.title);
     if (album.artist) url += '&ar=' + encodeURIComponent(album.artist);
     return url;
   }
+  function playlistUrl(name) {
+    return window.location.origin + '/?pl=' + encodeURIComponent(name);
+  }
+  function songUrl(id) {
+    return window.location.origin + '/?t=' + encodeURIComponent(id);
+  }
 
-  // The album cover under el, or null.
+  // What to hand the share pop-up for an item.
+  function payload(item) {
+    if (item.kind === 'song') {
+      return { url: songUrl(item.id), title: item.title || 'MAD Music',
+               text: (item.title || 'A track') + (item.artist ? ' — ' + item.artist : '') + ' on MAD Music' };
+    }
+    if (item.kind === 'playlist') {
+      var label = item.title.replace(/[-_]+/g, ' ').trim();          // "MAD-About-X" reads "MAD About X"
+      return { url: playlistUrl(item.title), title: label, text: label + ' — playlist on MAD Music' };
+    }
+    return { url: albumUrl(item), title: item.title,
+             text: item.title + (item.artist ? ' — ' + item.artist : '') + ' on MAD Music' };
+  }
+
+  // The cover under el and what it shares, or null.
   function findCover(el) {
     if (!el || !el.closest) return null;
     for (var i = 0; i < SURFACES.length; i++) {
@@ -58,7 +107,9 @@
       if (!card) continue;
       var host = s.host ? card.querySelector(s.host) : card;
       if (!host) continue;
-      return { card: card, host: host, read: s.read };
+      var item = s.read(card);
+      if (!item || !item.title) continue;
+      return { host: host, item: item };
     }
     return null;
   }
@@ -70,30 +121,16 @@
   function addButton(found) {
     var host = found.host;
     if (host.querySelector(':scope > .cover-share-btn')) return;
-    var album = found.read(found.card);
-    if (!album.title) return;
     // A span, not a <button>: one of the covers is itself a button, and a button can't hold another.
     var b = document.createElement('span');
     b.className = 'cover-share-btn';
     b.setAttribute('role', 'button');
     b.setAttribute('tabindex', '0');
-    b.setAttribute('title', 'Share this album');
-    b.setAttribute('aria-label', 'Share ' + album.title);
+    b.setAttribute('title', 'Share this ' + found.item.kind);
+    b.setAttribute('aria-label', 'Share ' + found.item.title);
     b.innerHTML = ICON;
     host.classList.add('cover-share-host');
     host.appendChild(b);
-  }
-
-  function shareFrom(btn) {
-    var found = findCover(btn);
-    if (!found || !window.MADShare) return;
-    var album = found.read(found.card);
-    if (!album.title) return;
-    window.MADShare.share({
-      url: albumUrl(album),
-      title: album.title,
-      text: album.title + (album.artist ? ' — ' + album.artist : '') + ' on MAD Music'
-    });
   }
 
   document.addEventListener('mouseover', function (e) {
@@ -101,17 +138,31 @@
     if (found) addButton(found);
   });
 
-  // Capture phase: the covers (and several whole-card listeners) open or play the album on
+  // Capture phase: the covers (and several whole-card listeners) open or play the item on
   // click — the share icon must do neither.
   function onActivate(e) {
     var btn = e.target.closest && e.target.closest('.cover-share-btn');
     if (!btn) return;
     if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-    shareFrom(btn);
+    var found = findCover(btn);          // read again at click time: rails re-render in place
+    if (found && window.MADShare) window.MADShare.share(payload(found.item));
   }
   document.addEventListener('click', onActivate, true);
   document.addEventListener('keydown', onActivate, true);
 
-  window.MADCoverShare = { albumUrl: albumUrl, findCover: findCover };
+  // A shared playlist link (/?pl=<name>): the server names the playlist in
+  // window.__SHARE_PLAYLIST; open its page once the app is ready.
+  var sp = window.__SHARE_PLAYLIST;
+  if (sp && sp.name) {
+    var openShared = function () {
+      setTimeout(function () {
+        if (typeof window.openPublicPlaylist === 'function') window.openPublicPlaylist(sp.name);
+      }, 700);
+    };
+    if (window.massAccessReady) openShared();
+    else window.addEventListener('mass:access-ready', openShared, { once: true });
+  }
+
+  window.MADCoverShare = { albumUrl: albumUrl, playlistUrl: playlistUrl, songUrl: songUrl, findCover: findCover, payload: payload };
 })();

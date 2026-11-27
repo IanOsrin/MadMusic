@@ -720,6 +720,34 @@
               // One loader, one card design, many rails — the rail a playlist
               // appears on is decided by its FM Category and nothing else, so a
               // playlist can never show up on two rails or on the wrong one.
+              // Open a curated playlist's page by name. Shared by the rail cards and by a shared
+              // playlist link (/?pl=<name>, see js/cover-share.js). Resolves true when shown.
+              async function openPublicPlaylist(name) {
+                try {
+                  const r = await fetch(`/api/public-playlists?name=${encodeURIComponent(name)}`);
+                  const d = await r.json();
+                  if (!d.ok || !d.tracks?.length || typeof window.showUserPlaylistPage !== 'function') return false;
+                  const tracks = d.tracks.map(t => ({
+                    name:          t.name          || 'Unknown Track',
+                    artist:        t.trackArtist   || t.albumArtist || '',
+                    album:         t.albumTitle    || '',
+                    audioUrl:      t.resolvedSrc   || t.mp3 || '',
+                    artwork:       t.picture       || t.artwork || '',
+                    artworkUrl:    t.picture       || t.artwork || '',
+                    duration:      t.duration      || '',
+                    trackRecordId: t.trackRecordId || t.recordId || '',
+                    addedAt:       t.addedAt       || '',
+                    playlistId:    name
+                  }));
+                  window.showUserPlaylistPage(name, tracks, name, { readOnly: true });
+                  return true;
+                } catch (err) {
+                  console.error('[Playlists Rail] Failed to load tracks:', err);
+                  return false;
+                }
+              }
+              window.openPublicPlaylist = openPublicPlaylist;
+
               async function loadPublicPlaylistsRail(containerId, category, sectionId) {
                 const container = document.getElementById(containerId);
                 if (!container || container.dataset.loaded) return;
@@ -757,33 +785,11 @@
                   container.dataset.loaded = '1';
 
                   container.querySelectorAll('.g100-playlist-card').forEach(card => {
-                    card.addEventListener('click', async () => {
+                    card.addEventListener('click', () => {
                       const name = decodeURIComponent(card.dataset.name);
                       // The last Themes playlist opened is a fallback for what plays next (js/next-music.js).
                       if (category === 'Theme' && window.MADNextMusic) window.MADNextMusic.noteTheme(name);
-                      try {
-                        const r = await fetch(`/api/public-playlists?name=${encodeURIComponent(name)}`);
-                        const d = await r.json();
-                        if (d.ok && d.tracks?.length) {
-                          const tracks = d.tracks.map(t => ({
-                            name:          t.name          || 'Unknown Track',
-                            artist:        t.trackArtist   || t.albumArtist || '',
-                            album:         t.albumTitle    || '',
-                            audioUrl:      t.resolvedSrc   || t.mp3 || '',
-                            artwork:       t.picture       || t.artwork || '',
-                            artworkUrl:    t.picture       || t.artwork || '',
-                            duration:      t.duration      || '',
-                            trackRecordId: t.trackRecordId || t.recordId || '',
-                            addedAt:       t.addedAt       || '',
-                            playlistId:    name
-                          }));
-                          if (typeof window.showUserPlaylistPage === 'function') {
-                            window.showUserPlaylistPage(name, tracks, name, { readOnly: true });
-                          }
-                        }
-                      } catch (err) {
-                        console.error(`[Playlists Rail:${category}] Failed to load tracks:`, err);
-                      }
+                      openPublicPlaylist(name);
                     });
                   });
                 } catch (err) {
@@ -7150,7 +7156,7 @@
   <!-- Help panel: left-menu "Help" → #modalHelp (guide + Contact us). -->
   <script src="/js/help.js?v=1"></script>
   <!-- Share icon on album covers (hover); opens the existing share pop-up. -->
-  <script src="/js/cover-share.js?v=1"></script>
+  <script src="/js/cover-share.js?v=2"></script>
 
   <script>
   /* ── Ringtone scissors button — global wiring ────────────────────────────────

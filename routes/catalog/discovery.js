@@ -421,6 +421,16 @@ const publicPlaylistListSwr = createSwrCache({
 
 export const publicPlaylistsWarmer = () => publicPlaylistListSwr.get('list');
 
+// One curated playlist by name, from the SAME cached list the rails use — for the playlist
+// share landing (server.js). Hidden playlists (no cover yet) are not in that list, so a link
+// to one is simply not found. Returns the list entry or null.
+export async function findPublicPlaylist(name) {
+  const want = String(name || '').trim().toLowerCase();
+  if (!want) return null;
+  const { value } = await publicPlaylistListSwr.get('list');
+  return (value?.playlists || []).find(pl => String(pl.name || '').trim().toLowerCase() === want) || null;
+}
+
 router.get('/public-playlists', async (req, res) => {
   try {
     const nameParam  = (req.query.name || '').toString().trim();

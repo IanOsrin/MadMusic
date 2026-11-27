@@ -16,7 +16,7 @@ import contactRouter from './routes/contact.js';
 import { isMixerOnly } from './lib/mixer-plans.js';
 import playlistsRouter from './routes/playlists.js';
 import catalogRouter from './routes/catalog.js';
-import { findAlbumItems } from './routes/catalog/discovery.js';
+import { findAlbumItems, findPublicPlaylist } from './routes/catalog/discovery.js';
 import libraryRouter from './routes/library.js';
 import accountRouter from './routes/account.js';
 import streamRouter, { isContainerRedirectRequest } from './routes/stream.js';
@@ -937,7 +937,7 @@ app.get('/api/shared-playlists/:shareId', async (req, res) => {
 
 // ── Social share landing (2026-07-06) ────────────────────────────────────────
 // Share URLs are the app itself: /?t=<recordId> (track), /?al=<album>&ar=<artist>
-// (album) and /?share=<shareId> (playlist, pre-existing). Social crawlers don't run JS, so when one of those
+// (album), /?pl=<name> (curated playlist) and /?share=<shareId> (a member's playlist). Social crawlers don't run JS, so when one of those
 // params is present we inject server-rendered OG/Twitter tags into the app
 // HTML — the link unfurls with art + title on Facebook/WhatsApp/X/iMessage.
 // For humans the same page boots the app (guest mode gives visitors 30 s
@@ -949,10 +949,13 @@ async function sendShareLanding(req, res, filename) {
   // Album share link (2026-11-27): /?al=<album title>&ar=<artist> — the share icon on covers.
   const albumTitle  = trackId ? '' : String(req.query?.al || '').trim().slice(0, 200);
   const albumArtist = String(req.query?.ar || '').trim().slice(0, 200);
-  if (!trackId && !shareId && !albumTitle) return false;
+  // Curated playlist share link (2026-11-27): /?pl=<playlist name>.
+  const publicPlaylistName = (trackId || albumTitle) ? '' : String(req.query?.pl || '').trim().slice(0, 200);
+  if (!trackId && !shareId && !albumTitle && !publicPlaylistName) return false;
 
   let ogBlock = '';
   let bootstrap = null;
+  let sharePlaylist = null;
   try {
     const origin = resolveRequestOrigin(req) || '';
     if (trackId) {
@@ -987,6 +990,20 @@ async function sendShareLanding(req, res, filename) {
         // one-song "taster" card (it keys off recordId).
         bootstrap = { kind: 'album', ...meta };
       }
+    } else if (publicPlaylistName) {
+      const pl = await findPublicPlaylist(publicPlaylistName);
+      if (pl) {
+        const image = [pl.imageUrlFull, pl.imageUrl].find((u) => /^https?:\/\//i.test(u || '')) || '';
+        const label = String(pl.name).replace(/[-_]+/g, ' ').trim();   // "MAD-About-X" reads "MAD About X"
+        ogBlock = buildOgTags({
+          type: 'music.playlist',
+          url: `${origin}/?${new URLSearchParams({ pl: pl.name })}`,
+          title: `${label} — playlist on MAD Music`,
+          description: `${pl.trackCount ? `${pl.trackCount} songs. ` : ''}Listen on MAD Music — African music, streamed.`,
+          image
+        });
+        sharePlaylist = { name: pl.name, imageUrl: image, trackCount: pl.trackCount || 0 };
+      }
     } else if (shareId) {
       const playlist = await loadPlaylistByShareId(shareId);
       if (playlist) {
@@ -1013,7 +1030,8 @@ async function sendShareLanding(req, res, filename) {
   let html = await loadHtml(filename);
   const inject = [
     ogBlock,
-    bootstrap ? `<script>window.__SHARE_TRACK=${inlineJson(bootstrap)};</script>` : ''
+    bootstrap ? `<script>window.__SHARE_TRACK=${inlineJson(bootstrap)};</script>` : '',
+    sharePlaylist ? `<script>window.__SHARE_PLAYLIST=${inlineJson(sharePlaylist)};</script>` : ''
   ].filter(Boolean).join('\n');
   html = /<head[^>]*>/i.test(html)
     ? html.replace(/<head[^>]*>/i, (m) => `${m}\n${inject}`)
