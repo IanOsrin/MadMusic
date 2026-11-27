@@ -286,3 +286,18 @@ describe('phone: a song started from the home screen is shown in Now Playing, in
     expect(read('continue.js')).toMatch(/playSongInAlbum\(track\);\s*\n\s*resumeAt\(row\);/);
   });
 });
+
+// A curated playlist shared from the desktop share icon (/?pl=<name>) is mostly opened on a
+// phone (WhatsApp). The server names it in __SHARE_PLAYLIST; the phone must open its sheet.
+describe('phone: a shared curated-playlist link opens the playlist (2026-11-27)', () => {
+  it('handleShareDeepLink opens __SHARE_PLAYLIST through the same sheet a cover tap opens', () => {
+    const at = mobileJs.indexOf('async function handleShareDeepLink()');
+    const body = mobileJs.slice(at, at + 900);
+    expect(body).toMatch(/window\.__SHARE_PLAYLIST/);
+    expect(body).toMatch(/showG100PlaylistTracks\(sp\.name\)/);
+  });
+
+  it('the first-visit welcome screen steps aside for shared album and playlist links, as for songs', () => {
+    expect(mobileJs).toMatch(/\['t', 'al', 'pl', /);
+  });
+});
