@@ -1,12 +1,12 @@
 // Tab navigation + genre/decade filters for the mobile app.
 
-import { DECADES, GENRES } from './data.js?v=59';
-import { state } from './state.js?v=59';
-import { loadPlaylists } from './playlists.js?v=59';
-import { loadDiscover } from './rails-discover.js?v=59';
-import { loadG100, loadG100Playlists, loadScenes } from './rails-g100.js?v=59';
-import { loadNewReleases } from './rails-newreleases.js?v=59';
-import { pushTab, isRestoring } from './router.js?v=59';
+import { DECADES, GENRES } from './data.js?v=60';
+import { state } from './state.js?v=60';
+import { loadPlaylists } from './playlists.js?v=60';
+import { loadDiscover } from './rails-discover.js?v=60';
+import { loadG100, loadG100Playlists, loadScenes } from './rails-g100.js?v=60';
+import { loadNewReleases } from './rails-newreleases.js?v=60';
+import { pushTab, isRestoring } from './router.js?v=60';
 
 // Tabs reached through the Browse hub rather than the bottom bar. They keep
 // the bar at four thumb-reachable items — a new rail gets a Browse card, not a

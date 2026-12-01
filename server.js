@@ -30,6 +30,7 @@ import podcastsRouter from './routes/podcasts.js';
 import suggestionsRouter from './routes/suggestions.js';
 import suggestedForYouRouter from './routes/suggested-for-you.js';
 import previewRouter from './routes/preview.js';
+import { cardsAdminRouter, passRouter } from './routes/cards.js';
 import maddieRouter from './routes/maddie.js';
 import mixerRouter from './routes/mixer.js';
 import { createMixerInternalRouter } from './routes/mixer-internal.js';
@@ -514,6 +515,16 @@ app.use('/api/', apiLimiter);
 app.use(['/api/explore', '/api/trending', '/api/featured-albums', '/api/missing-audio-songs', '/api/singles'], expensiveLimiter);
 app.use(['/api/payments/initialize', '/api/payments/subscribe', '/api/ringtone/initiate'], paymentLimiter);
 app.use('/api/payments/trial', trialLimiter);
+// Event-pass claims (routes/cards.js): a crowd at one venue often shares one IP (venue Wi-Fi,
+// mobile-network NAT), so this is looser than the trial limiter — the event's own use limit and
+// end date are the real cap.
+app.use('/api/pass/claim', rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 60,
+  message: { ok: false, error: 'Too many passes from this connection — please try again in a few minutes.' },
+  keyGenerator: clientIpKey,
+  skip: skipInTest
+}));
 app.use('/api/contact', contactLimiter);
 
 // Add Cache-Control headers
@@ -666,6 +677,10 @@ app.use('/api/', async (req, res, next) => {
     // (/pg-mirror, /tokens/*) because requireAdminKey guards it instead.
     '/taster/event',
     '/taster/report',
+    // Voucher cards + event passes (routes/cards.js): /cards/* is guarded by requireAdminKey
+    // instead; /pass/claim is public BY DESIGN (an event QR's page, before any code exists).
+    '/cards/',
+    '/pass/claim',
     '/catalog/',
     // An old free-split email's Confirm link (sent before Mad Mixer moved) — it carries no access
     // token; it is forwarded to MIXER_URL below.
@@ -938,6 +953,8 @@ app.get('/img/jukebox.webp', async (req, res, next) => {
 app.use('/api/access', accessRouter);
 app.use('/api/payments', paymentsRouter);
 app.use('/api/contact', contactRouter);
+app.use('/api/cards', cardsAdminRouter);  // voucher cards + event links — admin key only
+app.use('/api/pass', passRouter);          // public: claim an event pass
 if (TELKOM_ENABLED) app.use('/api/telkom', telkomRouter); // ring-fenced: 404'd above when off
 if (PODCASTS_ENABLED) app.use('/api', podcastsRouter);    // dark until PODCASTS_ENABLED=true
 if (SUGGESTIONS_ENABLED) app.use('/api', suggestionsRouter); // dark until SUGGESTIONS_ENABLED=true
@@ -1120,6 +1137,12 @@ async function sendShareLanding(req, res, filename) {
 }
 
 const MOBILE_UA = /iphone|ipod|android.+mobile|windows phone/i;
+// A QR poster's src= becomes the stats campaign "qr-<src>" (bare "qr" with none). Mirrors the
+// cleaning in lib/taster-stats.js so the page's own `via` lands in the same bucket.
+const qrCampaign = (src) => {
+  const c = String(src || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 37);
+  return c ? `qr-${c}` : 'qr';
+};
 
 // Static site routes — all primary views served from merged app.html
 // sendHtml() serves a pre-processed in-memory copy with deploy-stamped asset URLs
@@ -1159,6 +1182,15 @@ app.get('/mobile',   async (req, res) => {
 app.get('/m',        (_req, res) => sendHtml(res, 'mobile.html'));
 app.get('/ringtone', (_req, res) => sendHtml(res, 'ringtone.html'));
 app.get('/privacy',  (_req, res) => sendHtml(res, 'privacy.html')); // required by the app stores; POPIA statement
+// The QR-code landing (Ian, 2026-12-01): one poster QR → /go?src=<poster or venue>. Free trial,
+// Subscribe, Get the Android app. Each scan is counted against "qr-<src>" in the cookie-free
+// taster stats (trials, checkouts and sales that follow are credited by the pages via `via`).
+app.get('/go', (req, res) => {
+  bumpTaster({ kind: 'land', campaign: qrCampaign(req.query?.src), mobile: MOBILE_UA.test(req.headers['user-agent'] || '') }).catch(() => {});
+  sendHtml(res, 'go.html');
+});
+app.get('/pass', (_req, res) => sendHtml(res, 'pass.html'));               // an event QR's page
+app.get('/admin/cards', (_req, res) => sendHtml(res, 'admin-cards.html')); // asks for the admin key; holds no secrets
 
 // ── Taster funnel beacons ─────────────────────────────────────────────────────
 // Cookie-free counterpart to the Umami events: the client pings 'play' when a

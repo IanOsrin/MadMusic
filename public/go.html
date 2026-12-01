@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
+  <title>MAD — Music Africa Direct</title>
+  <meta name="description" content="Stream 100 years of South African music from the original Gallo masters. Free 7-day trial.">
+  <meta property="og:title" content="MAD — 100 years of South African music">
+  <meta property="og:description" content="Stream the original Gallo masters. Free 7-day trial, no card needed.">
+  <meta property="og:image" content="/img/Madmusiclogonew-dark.png">
+  <!-- The QR-code landing (/go?src=<poster or venue>). One small, fast page: no app bundle loads.
+       Purchase surfaces must withhold themselves inside the store app (Play/App Store policy):
+       html.native-app hides them, and the script checks again before showing anything. -->
+  <script>
+    if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
+      document.documentElement.classList.add('native-app');
+    }
+  </script>
+  <style>
+    :root { --bg:#121212; --card:#1d1d22; --line:#2c2c33; --text:#f2f2f2; --muted:#b3b3bb; --accent:#8b5cf6; --accent2:#a78bfa; --bad:#ff8a8a; --good:#7ee2a8; }
+    * { box-sizing:border-box; }
+    html, body { margin:0; background:var(--bg); color:var(--text); }
+    body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; min-height:100vh; display:flex; justify-content:center;
+           padding:max(28px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); }
+    main { width:100%; max-width:420px; text-align:center; }
+    .logo { display:block; height:46px; width:auto; margin:4px auto 22px; }
+    h1 { font-size:1.65rem; line-height:1.2; margin:0 0 8px; letter-spacing:-.01em; }
+    .lede { color:var(--muted); line-height:1.5; margin:0 0 26px; }
+    .btn { display:block; width:100%; margin:0 0 12px; padding:16px 18px; border-radius:16px; border:1px solid var(--line);
+           background:var(--card); color:var(--text); font:inherit; font-size:1.12rem; font-weight:700; text-decoration:none; cursor:pointer; text-align:center; }
+    .btn small { display:block; margin-top:4px; font-size:.86rem; font-weight:500; color:var(--muted); }
+    .btn.primary { background:linear-gradient(135deg,var(--accent),var(--accent2)); border-color:transparent; color:#fff; }
+    .btn.primary small { color:rgba(255,255,255,.88); }
+    .btn:focus-visible, input:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+    .btn[disabled] { opacity:.6; cursor:default; }
+    form { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin:0 0 12px; text-align:left; }
+    label { display:block; font-weight:600; margin:0 0 8px; }
+    input[type=email] { width:100%; padding:14px; border-radius:12px; border:1px solid var(--line); background:#0d0d10; color:var(--text); font:inherit; font-size:1.05rem; margin:0 0 12px; }
+    form .btn { margin:0; }
+    .fine { color:var(--muted); font-size:.86rem; line-height:1.45; margin:10px 0 0; }
+    .msg { margin:10px 0 0; line-height:1.45; }
+    .msg.bad { color:var(--bad); }
+    .done { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px 16px; margin:0 0 12px; }
+    .done h2 { margin:0 0 6px; font-size:1.3rem; color:var(--good); }
+    .done p { color:var(--muted); line-height:1.5; margin:0 0 16px; }
+    .more { margin:18px 0 0; color:var(--muted); }
+    .more a { color:var(--accent2); font-weight:600; text-decoration:none; padding:6px; }
+    [hidden] { display:none !important; }
+    html.native-app .web-only { display:none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="logo" src="/img/Madmusiclogonew-dark.png" alt="MAD — Music Africa Direct" width="160" height="46">
+    <h1>100 years of South African music</h1>
+    <p class="lede">Stream the original Gallo masters on your phone, today.</p>
+
+    <div class="done" id="signedIn" hidden>
+      <h2>You’re signed in</h2>
+      <p>This phone already has a MAD code.</p>
+      <a class="btn primary" href="/">Start listening</a>
+    </div>
+
+    <div class="done" id="trialDone" hidden>
+      <h2>You’re in!</h2>
+      <p>Your free trial has started. We’ve emailed you a link: press <b>Confirm</b> in that email to keep all 7 days.</p>
+      <a class="btn primary" href="/">Start listening</a>
+    </div>
+
+    <div id="choices">
+      <button class="btn primary" id="trialBtn" type="button">Free 7-day trial<small>No card needed, just your email</small></button>
+      <form id="trialForm" hidden novalidate>
+        <label for="trialEmail">Your email</label>
+        <input type="email" id="trialEmail" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
+        <button class="btn primary" id="trialSubmit" type="submit">Start my free week</button>
+        <p class="msg bad" id="trialError" role="alert" hidden></p>
+        <p class="fine">One free trial per email. We’ll send a Confirm link to keep all 7 days.</p>
+      </form>
+      <a class="btn web-only" id="subBtn" href="/access?buy=1" hidden>Subscribe<small id="subPrice">30-day pass or Monthly</small></a>
+      <a class="btn web-only" id="appBtn" href="https://play.google.com/store/apps/details?id=com.musicafricadirect.app" target="_blank" rel="noopener" hidden>Get the Android app<small>Free on Google Play</small></a>
+    </div>
+
+    <p class="more"><a href="/access">I have a code</a> · <a href="/">Just browse</a></p>
+  </main>
+
+  <script>
+  (function () {
+    var params = new URLSearchParams(location.search);
+    // Same bucket the server counted this scan in (server.js qrCampaign): "qr-<src>", or "qr".
+    var src = String(params.get('src') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 37);
+    var campaign = src ? 'qr-' + src : 'qr';
+    // Trials, checkouts and sales that follow in this tab credit the poster (auth.js / discovery.js
+    // read mad_taster, the same key the taster links use).
+    try { sessionStorage.setItem('mad_taster', JSON.stringify({ campaign: campaign })); } catch (e) {}
+
+    var native = document.documentElement.classList.contains('native-app');
+    var ua = navigator.userAgent || '';
+    var isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    var $ = function (id) { return document.getElementById(id); };
+
+    // Purchase surfaces never inside the store app; the Play link only where it can be used.
+    if (!native) $('subBtn').hidden = false;
+    if (!native && !isIOS) $('appBtn').hidden = false;
+
+    var stored = null;
+    try { stored = localStorage.getItem('mass_access_token'); } catch (e) {}
+    if (stored) {
+      $('signedIn').hidden = false;
+      $('trialBtn').hidden = true;
+    }
+
+    // Real prices (rand in Africa, dollars elsewhere once Stripe is on) from the same source the checkout uses.
+    if (!native) {
+      Promise.all([
+        fetch('/api/payments/plans').then(function (r) { return r.json(); }),
+        fetch('/api/payments/subscription-plan').then(function (r) { return r.json(); })
+      ]).then(function (res) {
+        var pass = (res[0].plans || [])[0];
+        var monthly = res[1].plan && res[1].plan.display;
+        var bits = [];
+        if (pass && pass.display) bits.push((pass.days ? pass.days + '-day pass ' : '') + pass.display);
+        // "R29.99/Month" → "Monthly R29.99"; a display with no price in it is left out.
+        var price = String(monthly || '').match(/[R$€]\s?\d[\d.,]*/);
+        if (price) bits.push('Monthly ' + price[0]);
+        if (bits.length) $('subPrice').textContent = bits.join(' · ');
+      }).catch(function () {});
+    }
+
+    $('trialBtn').addEventListener('click', function () {
+      $('trialBtn').hidden = true;
+      $('trialForm').hidden = false;
+      $('trialEmail').focus();
+    });
+
+    $('trialForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var email = $('trialEmail').value.trim();
+      var err = $('trialError');
+      err.hidden = true;
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        err.textContent = 'Please type your email address.';
+        err.hidden = false;
+        return;
+      }
+      var btn = $('trialSubmit');
+      btn.disabled = true;
+      btn.textContent = 'Starting your trial…';
+      fetch('/api/payments/trial', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email, via: { campaign: campaign } })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) { return { status: r.status, data: data }; });
+      }).then(function (res) {
+        if (res.data && res.data.ok && res.data.token) {
+          try {
+            localStorage.setItem('mass_access_token', String(res.data.token).trim().toUpperCase());
+            localStorage.removeItem('mass_access_token_info');
+          } catch (e) {}
+          try { window.umami && window.umami.track('trial-start', { campaign: campaign }); } catch (e) {}
+          $('choices').hidden = true;
+          $('trialDone').hidden = false;
+          return;
+        }
+        var msg = (res.data && (res.data.error || res.data.message)) || 'Something went wrong. Please try again.';
+        if (res.status === 409) msg += native ? ' Have a code? Tap “I have a code” below.' : ' You can subscribe below, or enter your code.';
+        err.textContent = msg;
+        err.hidden = false;
+        btn.disabled = false;
+        btn.textContent = 'Start my free week';
+      }).catch(function () {
+        err.textContent = 'No connection. Please check your internet and try again.';
+        err.hidden = false;
+        btn.disabled = false;
+        btn.textContent = 'Start my free week';
+      });
+    });
+  })();
+  </script>
+</body>
+</html>

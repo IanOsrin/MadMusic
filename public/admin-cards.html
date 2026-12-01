@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>QR codes &amp; cards — MAD admin</title>
+  <!-- /admin/cards — poster QR codes (/go?src=…), cash voucher cards (routes/cards.js) and event
+       passes. Holds no secrets: it asks for the admin key, keeps it in this tab only
+       (sessionStorage) and sends it as X-Admin-Key. QR codes are drawn here in the browser, so
+       card codes never travel to a QR service. -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"
+          integrity="sha384-mZT2gIty7ZDdOGkxfP6joZcYdMW1Jvj9dRlfpTmaJAKKXTqzygtB22k7FLe+KZC1" crossorigin="anonymous"></script>
+  <style>
+    :root { --bg:#f6f6f8; --card:#fff; --line:#dcdce2; --text:#18181b; --muted:#5d5d66; --accent:#7c3aed; --bad:#b42318; --good:#067647; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.45; }
+    header { background:#121212; color:#fff; padding:14px 16px; display:flex; align-items:center; gap:14px; }
+    header img { height:30px; }
+    header h1 { font-size:1.05rem; margin:0; font-weight:600; }
+    main { max-width:960px; margin:0 auto; padding:16px; }
+    section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin:0 0 16px; }
+    h2 { margin:0 0 4px; font-size:1.15rem; }
+    .hint { color:var(--muted); margin:0 0 14px; font-size:.92rem; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin:0 0 12px; }
+    label { display:flex; flex-direction:column; gap:4px; font-size:.85rem; font-weight:600; color:var(--muted); }
+    input, select { font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:9px; min-width:0; color:var(--text); background:#fff; }
+    button { font:inherit; padding:9px 14px; border-radius:9px; border:1px solid var(--accent); background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+    button.ghost { background:#fff; color:var(--accent); }
+    button.danger { background:#fff; color:var(--bad); border-color:var(--bad); }
+    button[disabled] { opacity:.55; cursor:default; }
+    .out { display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start; }
+    .qr { width:200px; height:200px; border:1px solid var(--line); border-radius:8px; padding:8px; background:#fff; }
+    .qr svg { width:100%; height:100%; display:block; }
+    code, .url { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.88rem; word-break:break-all; }
+    .msg { margin:8px 0 0; }
+    .msg.bad { color:var(--bad); }
+    .msg.good { color:var(--good); }
+    table { width:100%; border-collapse:collapse; font-size:.92rem; }
+    th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-weight:600; }
+    td.n { text-align:right; font-variant-numeric:tabular-nums; }
+    .scroll { overflow-x:auto; }
+    ul.tips { margin:6px 0 0; padding-left:20px; color:var(--muted); font-size:.9rem; }
+    [hidden] { display:none !important; }
+
+    /* ── Print sheet: credit-card size cards (85 × 54 mm), 2 × 5 on A4 ── */
+    #sheet { display:none; }
+    @media print {
+      @page { size:A4; margin:10mm; }
+      body { background:#fff; }
+      header, main { display:none !important; }
+      #sheet { display:grid; grid-template-columns:85mm 85mm; grid-auto-rows:54mm; gap:0; justify-content:center; }
+      .vcard { border:0.3mm dashed #999; padding:4mm; display:flex; gap:3mm; break-inside:avoid; page-break-inside:avoid; color:#111; }
+      .vcard .l { flex:1; display:flex; flex-direction:column; min-width:0; }
+      .vcard .logo { height:7mm; align-self:flex-start; }
+      .vcard .len { font-size:15pt; font-weight:800; margin:2mm 0 0; letter-spacing:-.01em; }
+      .vcard .sub { font-size:7.5pt; color:#333; margin:0.5mm 0 0; }
+      .vcard .how { font-size:6.8pt; color:#333; margin:auto 0 0; line-height:1.3; }
+      .vcard .code { font-family:ui-monospace,Menlo,monospace; font-size:9pt; font-weight:700; margin:1mm 0 0; }
+      .vcard .serial { font-size:6.5pt; color:#555; margin:0.5mm 0 0; }
+      .vcard .q { width:30mm; height:30mm; align-self:center; }
+      .vcard .q svg { width:100%; height:100%; display:block; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="/img/Madmusiclogonew-dark.png" alt="MAD">
+    <h1>QR codes, voucher cards &amp; event passes</h1>
+  </header>
+  <main>
+    <section id="keyBox">
+      <h2>Admin key</h2>
+      <p class="hint">The same key as the other MAD admin pages. It stays in this browser tab only.</p>
+      <div class="row">
+        <label style="flex:1">Key <input type="password" id="adminKey" autocomplete="off"></label>
+        <button id="keySave" type="button">Use key</button>
+      </div>
+      <p class="msg" id="keyMsg" hidden></p>
+    </section>
+
+    <section>
+      <h2>1. Poster QR code</h2>
+      <p class="hint">One QR per poster or venue. It opens a small page with <b>Free 7-day trial</b>, <b>Subscribe</b> and <b>Get the Android app</b>. The name you give it is how its scans, trials and sales are counted below.</p>
+      <div class="row">
+        <label style="flex:1">Poster or venue name <input id="posterSrc" placeholder="e.g. soweto-taxi-rank" maxlength="37"></label>
+        <button id="posterMake" type="button">Make QR code</button>
+      </div>
+      <div class="out" id="posterOut" hidden>
+        <div class="qr" id="posterQr"></div>
+        <div>
+          <p>Link: <span class="url" id="posterUrl"></span></p>
+          <p><button class="ghost" type="button" data-save="posterQr" data-name="poster">Save as PNG</button>
+             <button class="ghost" type="button" data-svg="posterQr" data-name="poster">Save as SVG</button></p>
+          <p class="hint" style="margin:0">Printing tips:</p>
+          <ul class="tips">
+            <li>Print the short link under the QR (<b id="posterShort"></b>) for phones that can’t scan.</li>
+            <li>At least 3 cm wide on a flyer, 10 cm on a poster seen from a few steps away.</li>
+            <li>Keep a white border around it. Test a scan in dim light before printing many.</li>
+            <li>Say what it gives: “Scan for a free week of 100 years of SA music”.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. QR results</h2>
+      <p class="hint">Last 30 days, from the site’s own counters. A sale is counted when the buyer comes back to the site after paying, so it can be a little lower than the real number.</p>
+      <div class="row"><button class="ghost" id="statsLoad" type="button">Show results</button></div>
+      <div class="scroll"><table id="statsTable" hidden>
+        <thead><tr><th>Poster / event</th><th class="n">Scans</th><th class="n">Trials</th><th class="n">Checkouts</th><th class="n">Sales</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <p class="msg" id="statsMsg" hidden></p>
+    </section>
+
+    <section>
+      <h2>3. Voucher cards (cash)</h2>
+      <p class="hint">Each card carries its own code and QR code. The buyer scans it and is signed straight in. The days start on the <b>first scan</b>, not when the card is printed. Collect the money for a batch before you hand it over. If cards go missing, switch the batch off: unused cards stop working, cards already scanned keep working.</p>
+      <div class="row">
+        <label>Batch name <input id="batchName" placeholder="e.g. B1" maxlength="10" size="10"></label>
+        <label>Each card gives <select id="batchDays"><option value="30">30 days</option><option value="7">7 days</option></select></label>
+        <label>How many <input id="batchCount" type="number" min="1" max="200" value="10" size="5"></label>
+        <label style="flex:1">Note (who it’s for) <input id="batchNote" maxlength="80" placeholder="e.g. Thabo’s spaza, paid 1 Dec"></label>
+        <button id="batchMake" type="button">Make cards</button>
+      </div>
+      <p class="msg" id="batchMsg" hidden></p>
+      <div class="row"><button class="ghost" id="batchesLoad" type="button">Show batches</button></div>
+      <div class="scroll"><table id="batchesTable" hidden>
+        <thead><tr><th>Batch</th><th>Days</th><th class="n">Cards</th><th class="n">Scanned</th><th class="n">Not yet</th><th class="n">Off</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <ul class="tips">
+        <li>Print on card, cut on the dashed lines. Anyone who scans a card first gets it, like airtime, so keep unsold cards out of sight or cover the QR with a scratch-off sticker.</li>
+        <li>Write down which batch went to which seller.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>4. Event pass</h2>
+      <p class="hint">One QR code for an event. Everyone who scans it gets free listening for the hours you choose, until the last day or until the limit is reached. No card, no email.</p>
+      <div class="row">
+        <label>Event name <input id="evName" placeholder="e.g. braai-fest-dec" maxlength="30"></label>
+        <label>Free for <select id="evHours"><option value="24">24 hours</option><option value="48" selected>48 hours</option><option value="72">72 hours</option><option value="168">7 days</option></select></label>
+        <label>Last day to scan <input id="evUntil" type="date"></label>
+        <label>Limit <input id="evMax" type="number" min="1" max="5000" value="300" size="6"></label>
+        <button id="evMake" type="button">Make event QR</button>
+      </div>
+      <p class="msg" id="evMsg" hidden></p>
+      <div class="out" id="evOut" hidden>
+        <div class="qr" id="evQr"></div>
+        <div>
+          <p>Link: <span class="url" id="evUrl"></span></p>
+          <p id="evGiven"></p>
+          <p><button class="ghost" type="button" data-save="evQr" data-name="event">Save as PNG</button>
+             <button class="ghost" type="button" data-svg="evQr" data-name="event">Save as SVG</button></p>
+          <p class="hint">To end it early, ask for the event name to be added to <code>EVENT_PASSES_OFF</code> on Render.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="sheet" aria-hidden="true"></div>
+
+  <script>
+  (function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var KEY = 'mad_admin_key';
+    var key = '';
+    try { key = sessionStorage.getItem(KEY) || ''; } catch (e) {}
+    if (key) $('adminKey').value = key;
+
+    function say(el, text, kind) { el.textContent = text; el.className = 'msg ' + (kind || ''); el.hidden = !text; }
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+    function api(method, path, body) {
+      if (!key) return Promise.reject(new Error('Enter the admin key first (top of the page).'));
+      return fetch(path, {
+        method: method,
+        headers: Object.assign({ 'X-Admin-Key': key }, body ? { 'Content-Type': 'application/json' } : {}),
+        body: body ? JSON.stringify(body) : undefined
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (r.status === 401) throw new Error('That admin key is not right.');
+          if (!r.ok && !d.partial) throw new Error(d.error || ('Error ' + r.status));
+          return d;
+        });
+      });
+    }
+
+    $('keySave').addEventListener('click', function () {
+      key = $('adminKey').value.trim();
+      try { sessionStorage.setItem(KEY, key); } catch (e) {}
+      // Checked against the stats report: it needs the key but not FileMaker.
+      api('GET', '/api/taster/report').then(function () { say($('keyMsg'), 'Key works.', 'good'); })
+        .catch(function (e) { say($('keyMsg'), e.message, 'bad'); });
+    });
+
+    // ── QR drawing (qrcode-generator, error level M; Q for printed cards that get handled) ──
+    function qrSvg(text, level) {
+      var qr = qrcode(0, level || 'M');
+      qr.addData(text);
+      qr.make();
+      return qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
+    }
+    function draw(box, text, level) { $(box).innerHTML = qrSvg(text, level); }
+
+    function download(name, href) {
+      var a = document.createElement('a');
+      a.href = href; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+    document.addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (t.dataset && t.dataset.svg) {
+        var svg = $(t.dataset.svg).innerHTML;
+        download('mad-' + t.dataset.name + '-qr.svg', URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })));
+      }
+      if (t.dataset && t.dataset.save) {
+        var svgEl = $(t.dataset.save).querySelector('svg');
+        var img = new Image();
+        img.onload = function () {
+          var c = document.createElement('canvas');
+          c.width = c.height = 1200;
+          var g = c.getContext('2d');
+          g.fillStyle = '#fff'; g.fillRect(0, 0, 1200, 1200);
+          g.imageSmoothingEnabled = false;
+          g.drawImage(img, 0, 0, 1200, 1200);
+          download('mad-' + t.dataset.name + '-qr.png', c.toDataURL('image/png'));
+        };
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svgEl));
+      }
+    });
+
+    // ── 1. Poster QR ──
+    $('posterMake').addEventListener('click', function () {
+      var src = $('posterSrc').value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 37);
+      $('posterSrc').value = src;
+      var url = location.origin + '/go' + (src ? '?src=' + encodeURIComponent(src) : '');
+      draw('posterQr', url, 'M');
+      $('posterUrl').textContent = url;
+      $('posterShort').textContent = location.host + '/go';
+      $('posterOut').hidden = false;
+    });
+
+    // ── 2. Results ──
+    $('statsLoad').addEventListener('click', function () {
+      var since = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+      api('GET', '/api/taster/report').then(function (d) {
+        var by = {};
+        Object.keys(d.stats || {}).forEach(function (day) {
+          if (day < since) return;
+          var camps = d.stats[day] || {};
+          Object.keys(camps).forEach(function (c) {
+            if (!/^(qr|event-)/.test(c)) return;
+            var b = camps[c], o = by[c] || (by[c] = { land: 0, trial: 0, checkout: 0, sale: 0 });
+            o.land += b.land || 0; o.trial += b.trial || 0; o.checkout += b.checkout || 0; o.sale += b.sale || 0;
+          });
+        });
+        var rows = Object.keys(by).sort(function (a, b) { return by[b].land - by[a].land; });
+        var tb = $('statsTable').querySelector('tbody');
+        tb.innerHTML = rows.map(function (c) {
+          var o = by[c], name = c === 'qr' ? '(no name)' : c.replace(/^qr-/, '');
+          return '<tr><td>' + esc(name) + '</td><td class="n">' + o.land + '</td><td class="n">' + o.trial + '</td><td class="n">' + o.checkout + '</td><td class="n">' + o.sale + '</td></tr>';
+        }).join('');
+        $('statsTable').hidden = !rows.length;
+        say($('statsMsg'), rows.length ? '' : 'No QR scans in the last 30 days yet.', '');
+      }).catch(function (e) { say($('statsMsg'), e.message, 'bad'); });
+    });
+
+    // ── 3. Voucher cards ──
+    function printCards(cards) {
+      var base = location.origin;
+      $('sheet').innerHTML = cards.map(function (c) {
+        var link = base + '/access?token=' + encodeURIComponent(c.code);
+        return '<div class="vcard"><div class="l">' +
+          '<img class="logo" src="/img/Madmusiclogonew.png" alt="MAD">' +
+          '<div class="len">' + c.days + '-day pass</div>' +
+          '<div class="sub">100 years of South African music</div>' +
+          '<div class="how">Scan to start. Your ' + c.days + ' days begin on your first scan.<br>No camera? Go to ' + esc(location.host) + '/access and enter:</div>' +
+          '<div class="code">' + esc(c.code) + '</div>' +
+          '<div class="serial">Card ' + esc(c.batch || '') + ' · ' + esc(c.serial) + '</div>' +
+          '</div><div class="q">' + qrSvg(link, 'Q') + '</div></div>';
+      }).join('');
+      // Let the logo load before the print dialog opens.
+      setTimeout(function () { window.print(); }, 400);
+    }
+
+    $('batchMake').addEventListener('click', function () {
+      var body = {
+        batch: $('batchName').value.trim().toUpperCase(),
+        days: Number($('batchDays').value),
+        count: Number($('batchCount').value),
+        note: $('batchNote').value.trim()
+      };
+      if (!body.batch) return say($('batchMsg'), 'Give the batch a name, e.g. B1.', 'bad');
+      if (!confirm('Make ' + body.count + ' cards of ' + body.days + ' days in batch ' + body.batch + '?')) return;
+      var btn = $('batchMake');
+      btn.disabled = true;
+      say($('batchMsg'), 'Making ' + body.count + ' cards… (about a second per 4 cards)', '');
+      api('POST', '/api/cards/batches', body).then(function (d) {
+        btn.disabled = false;
+        if (d.partial) say($('batchMsg'), d.error + ' The cards made so far can still be printed from “Show batches”.', 'bad');
+        else say($('batchMsg'), 'Batch ' + d.batch + ': ' + d.cards.length + ' cards made. Printing…', 'good');
+        printCards((d.cards || []).map(function (c) { return Object.assign({ batch: d.batch }, c); }));
+        loadBatches();
+      }).catch(function (e) { btn.disabled = false; say($('batchMsg'), e.message, 'bad'); });
+    });
+
+    function loadBatches() {
+      return api('GET', '/api/cards/batches').then(function (d) {
+        var tb = $('batchesTable').querySelector('tbody');
+        tb.innerHTML = (d.batches || []).map(function (b) {
+          return '<tr><td><b>' + esc(b.batch) + '</b></td><td>' + esc((b.days || []).join(', ')) + '</td><td class="n">' + b.total +
+            '</td><td class="n">' + b.used + '</td><td class="n">' + b.unused + '</td><td class="n">' + b.off + '</td>' +
+            '<td><button class="ghost" type="button" data-print="' + esc(b.batch) + '">Print</button> ' +
+            (b.unused ? '<button class="danger" type="button" data-off="' + esc(b.batch) + '">Switch off unused</button>' : '') + '</td></tr>';
+        }).join('') || '<tr><td colspan="7">No batches yet.</td></tr>';
+        $('batchesTable').hidden = false;
+      }).catch(function (e) { say($('batchMsg'), e.message, 'bad'); });
+    }
+    $('batchesLoad').addEventListener('click', loadBatches);
+
+    $('batchesTable').addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (t.dataset.print) {
+        api('GET', '/api/cards/batches/' + encodeURIComponent(t.dataset.print)).then(function (d) {
+          var unused = d.cards.filter(function (c) { return c.active && !c.used; });
+          if (!unused.length) return say($('batchMsg'), 'Every card in this batch is scanned or switched off.', '');
+          printCards(unused);
+        }).catch(function (e) { say($('batchMsg'), e.message, 'bad'); });
+      }
+      if (t.dataset.off) {
+        if (!confirm('Switch off the UNUSED cards of batch ' + t.dataset.off + '? They stop working for good. Cards already scanned keep working.')) return;
+        api('POST', '/api/cards/batches/' + encodeURIComponent(t.dataset.off) + '/off', {}).then(function (d) {
+          say($('batchMsg'), 'Switched off ' + d.switched + ' card(s). ' + d.keptUsed + ' already-scanned card(s) keep working.', 'good');
+          loadBatches();
+        }).catch(function (e) { say($('batchMsg'), e.message, 'bad'); });
+      }
+    });
+
+    // ── 4. Event pass ──
+    var d14 = new Date(Date.now() + 2 * 86400000);
+    $('evUntil').value = d14.toISOString().slice(0, 10);
+    $('evMake').addEventListener('click', function () {
+      var e = $('evName').value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+      $('evName').value = e;
+      api('POST', '/api/cards/event-link', { e: e, h: Number($('evHours').value), u: $('evUntil').value, m: Number($('evMax').value) })
+        .then(function (d) {
+          var url = location.origin + d.path;
+          draw('evQr', url, 'M');
+          $('evUrl').textContent = url;
+          $('evGiven').textContent = d.given == null ? '' : 'Passes given so far: ' + d.given + ' of ' + d.m + '.';
+          $('evOut').hidden = false;
+          say($('evMsg'), '', '');
+        }).catch(function (err) { say($('evMsg'), err.message, 'bad'); });
+    });
+  })();
+  </script>
+</body>
+</html>
