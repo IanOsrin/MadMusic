@@ -1,12 +1,12 @@
 // Home rail: G100 albums + curated playlists (mobile).
 
-import { elements, state } from './state.js?v=58';
-import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, hasValidAudio } from './fields.js?v=58';
-import { showAlbumTracksModal, renderAlbumTileGrid } from './cards.js?v=58';
-import { closeModal, playTrack } from './player.js?v=58';
-import { pushOverlay } from './router.js?v=58';
-import { shareLink } from './util.js?v=58';
-import { loadArtistBioMobile } from './search.js?v=58';
+import { elements, state } from './state.js?v=59';
+import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, hasValidAudio } from './fields.js?v=59';
+import { showAlbumTracksModal, renderAlbumTileGrid } from './cards.js?v=59';
+import { closeModal, playTrack } from './player.js?v=59';
+import { pushOverlay } from './router.js?v=59';
+import { shareLink } from './util.js?v=59';
+import { loadArtistBioMobile } from './search.js?v=59';
 
 // "MAD-About-Oliver-Mtukudzi" → "Oliver Mtukudzi"; '' for non-MAD-About names.
 function artistFromMadAbout(name) {
