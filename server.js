@@ -30,7 +30,7 @@ import podcastsRouter from './routes/podcasts.js';
 import suggestionsRouter from './routes/suggestions.js';
 import suggestedForYouRouter from './routes/suggested-for-you.js';
 import previewRouter from './routes/preview.js';
-import { cardsAdminRouter, passRouter } from './routes/cards.js';
+import { cardsAdminRouter, passRouter, cardRouter } from './routes/cards.js';
 import maddieRouter from './routes/maddie.js';
 import mixerRouter from './routes/mixer.js';
 import { createMixerInternalRouter } from './routes/mixer-internal.js';
@@ -518,6 +518,14 @@ app.use('/api/payments/trial', trialLimiter);
 // Event-pass claims (routes/cards.js): a crowd at one venue often shares one IP (venue Wi-Fi,
 // mobile-network NAT), so this is looser than the trial limiter — the event's own use limit and
 // end date are the real cap.
+// Starting a voucher card (/card): a card code is the secret, so keep guessing slow.
+app.use('/api/card/redeem', rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 20,
+  message: { ok: false, error: 'Too many tries from this connection — please wait a few minutes.' },
+  keyGenerator: clientIpKey,
+  skip: skipInTest
+}));
 app.use('/api/pass/claim', rateLimit({
   windowMs: 10 * 60 * 1000,
   max: 60,
@@ -681,6 +689,7 @@ app.use('/api/', async (req, res, next) => {
     // instead; /pass/claim is public BY DESIGN (an event QR's page, before any code exists).
     '/cards/',
     '/pass/claim',
+    '/card/redeem',   // public: a voucher card's page, before the code works
     '/catalog/',
     // An old free-split email's Confirm link (sent before Mad Mixer moved) — it carries no access
     // token; it is forwarded to MIXER_URL below.
@@ -955,6 +964,7 @@ app.use('/api/payments', paymentsRouter);
 app.use('/api/contact', contactRouter);
 app.use('/api/cards', cardsAdminRouter);  // voucher cards + event links — admin key only
 app.use('/api/pass', passRouter);          // public: claim an event pass
+app.use('/api/card', cardRouter);          // public: start a voucher card with an email
 if (TELKOM_ENABLED) app.use('/api/telkom', telkomRouter); // ring-fenced: 404'd above when off
 if (PODCASTS_ENABLED) app.use('/api', podcastsRouter);    // dark until PODCASTS_ENABLED=true
 if (SUGGESTIONS_ENABLED) app.use('/api', suggestionsRouter); // dark until SUGGESTIONS_ENABLED=true
@@ -1190,6 +1200,7 @@ app.get('/go', (req, res) => {
   sendHtml(res, 'go.html');
 });
 app.get('/pass', (_req, res) => sendHtml(res, 'pass.html'));               // an event QR's page
+app.get('/card', (_req, res) => sendHtml(res, 'card.html'));               // a voucher card's QR page
 app.get('/admin/cards', (_req, res) => sendHtml(res, 'admin-cards.html')); // asks for the admin key; holds no secrets
 
 // ── Taster funnel beacons ─────────────────────────────────────────────────────

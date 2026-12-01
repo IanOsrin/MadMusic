@@ -56,6 +56,9 @@ vi.mock('../../lib/paystack.js', async (importOriginal) => {
 
 let app;
 const ADMIN = { 'X-Admin-Key': 'test-admin-secret' };
+// Every claim carries an email (Ian, 2026-12-01: "They should all require an email").
+const claim = (q, email = 'fan@example.com') => request(app).post('/api/pass/claim').send({ ...q, email });
+const startCard = (code, email) => request(app).post('/api/card/redeem').send({ code, email });
 
 beforeAll(async () => {
   process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'mad-qr-cards-'));
@@ -145,9 +148,17 @@ describe('voucher cards (admin)', () => {
     expect(status.body).toMatchObject({ total: 3, used: 1, unused: 0, off: 2 });
   });
 
-  it('a card signs in on first scan, its 30 days starting then; a switched-off card is refused', async () => {
+  it('a card needs an email before it signs in; then its 30 days start; a switched-off card is refused', async () => {
     const made = await request(app).post('/api/cards/batches').set(ADMIN).send({ batch: 'V1', days: 30, count: 2 });
     const [first, second] = made.body.cards;
+    const before = await request(app).post('/api/access/validate').send({ token: first.code, sessionId: 'sess-card-0' });
+    expect(before.body.valid).toBe(false);
+    expect(fm.rows[0].fieldData.First_Used).toBeUndefined();     // refused before its clock could start
+    expect((await startCard(first.code, 'not-an-email')).status).toBe(400);
+    const started = await startCard(first.code.toLowerCase(), 'Buyer@Example.com');
+    expect(started.status).toBe(200);
+    expect(started.body).toMatchObject({ ok: true, token: first.code, days: 30 });
+    expect(fm.rows[0].fieldData.Email).toBe('buyer@example.com');
     const ok = await request(app).post('/api/access/validate').send({ token: first.code, sessionId: 'sess-card-1' });
     expect(ok.body.valid).toBe(true);
     expect(ok.body.type).toBe('voucher');
@@ -155,8 +166,29 @@ describe('voucher cards (admin)', () => {
     expect(Math.round(days)).toBe(30);
     expect(fm.rows[0].fieldData.First_Used).toBeTruthy();
     await request(app).post('/api/cards/batches/V1/off').set(ADMIN).send({});
+    expect((await startCard(second.code, 'late@example.com')).status).toBe(410);
     const off = await request(app).post('/api/access/validate').send({ token: second.code, sessionId: 'sess-card-2' });
     expect(off.body.valid).toBe(false);
+  });
+
+  it('the same email can open a card again; another email cannot take it; non-card codes are refused', async () => {
+    const made = await request(app).post('/api/cards/batches').set(ADMIN).send({ batch: 'W1', days: 7, count: 1 });
+    const { code } = made.body.cards[0];
+    expect((await startCard(code, 'first@example.com')).status).toBe(200);
+    expect((await startCard(code, 'FIRST@example.com')).status).toBe(200);
+    const other = await startCard(code, 'second@example.com');
+    expect(other.status).toBe(409);
+    expect(fm.rows[0].fieldData.Email).toBe('first@example.com');
+    fm.rows.push({ recordId: '99', fieldData: { Token_Code: 'MASS-TRI-AL1', Token_Type: 'trial', Active: 1 } });
+    expect((await startCard('MASS-TRI-AL1', 'x@example.com')).status).toBe(404);
+    expect((await startCard('MASS-NOT-HER', 'x@example.com')).status).toBe(404);
+  });
+
+  it('serves the card page', async () => {
+    const res = await request(app).get('/card?c=MASS-AAA-BBB');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('/api/card/redeem');
+    expect(res.text).toContain('Your email');
   });
 
   it('returns the cards already made when FileMaker stops part-way', async () => {
@@ -190,55 +222,64 @@ describe('event passes', () => {
 
   it('a scan makes a first-use code for the event, up to the limit', async () => {
     const q = await link();
-    const a = await request(app).post('/api/pass/claim').send(q);
+    const a = await claim(q);
     expect(a.status).toBe(200);
     expect(a.body.token).toMatch(/^MASS-/);
-    expect(fm.rows[0].fieldData).toMatchObject({ Token_Type: 'event', Token_Duration_Hours: String(48 * 3600), Notes: '[event braai-fest] 48-hour event pass' });
-    expect((await request(app).post('/api/pass/claim').send(q)).status).toBe(200);
-    const full = await request(app).post('/api/pass/claim').send(q);
+    expect(fm.rows[0].fieldData).toMatchObject({ Token_Type: 'event', Token_Duration_Hours: String(48 * 3600), Notes: '[event braai-fest] 48-hour event pass', Email: 'fan@example.com' });
+    expect((await claim(q)).status).toBe(200);
+    const full = await claim(q);
     expect(full.status).toBe(410);
     expect(fm.rows).toHaveLength(2);
   });
 
   it('a limit of 0 means no limit — only the last day ends it (Ian: "To unlimited users")', async () => {
     const q = await link({ e: 'black-coffee-grand-parade', h: 72, m: 0 });
-    const all = await Promise.all(Array.from({ length: 12 }, () => request(app).post('/api/pass/claim').send(q)));
+    const all = await Promise.all(Array.from({ length: 12 }, () => claim(q)));
     expect(all.every((r) => r.status === 200)).toBe(true);
     expect(fm.rows).toHaveLength(12);
     expect(fm.rows[0].fieldData).toMatchObject({ Token_Duration_Hours: String(72 * 3600), Notes: '[event black-coffee-grand-parade] 72-hour event pass' });
     const ended = await link({ e: 'black-coffee-grand-parade', h: 72, m: 0, u: '2020-01-01' });
-    expect((await request(app).post('/api/pass/claim').send(ended)).status).toBe(410);
+    expect((await claim(ended)).status).toBe(410);
     expect((await request(app).post('/api/cards/event-link').set(ADMIN).send({ e: 'x2', h: 48, u: nextWeek, m: -1 })).status).toBe(400);
   });
 
   it('a crowd scanning at once cannot overshoot the limit', async () => {
     const q = await link({ m: 3 });
-    const all = await Promise.all(Array.from({ length: 8 }, () => request(app).post('/api/pass/claim').send(q)));
+    const all = await Promise.all(Array.from({ length: 8 }, () => claim(q)));
     expect(all.filter((r) => r.status === 200)).toHaveLength(3);
     expect(fm.rows).toHaveLength(3);
   });
 
+  it('a pass needs an email (any well-formed address for now)', async () => {
+    const q = await link();
+    expect((await request(app).post('/api/pass/claim').send(q)).status).toBe(400);
+    expect((await claim(q, 'nope')).status).toBe(400);
+    expect(fm.rows).toHaveLength(0);
+    expect((await claim(q, 'Anyone@Anywhere.test')).status).toBe(200);
+    expect(fm.rows[0].fieldData.Email).toBe('anyone@anywhere.test');
+  });
+
   it('refuses an edited link (longer pass, higher limit)', async () => {
     const q = await link();
-    expect((await request(app).post('/api/pass/claim').send({ ...q, h: '168' })).status).toBe(400);
-    expect((await request(app).post('/api/pass/claim').send({ ...q, m: '5000' })).status).toBe(400);
+    expect((await claim({ ...q, h: '168' })).status).toBe(400);
+    expect((await claim({ ...q, m: '5000' })).status).toBe(400);
     expect(fm.rows).toHaveLength(0);
   });
 
   it('refuses after the last day, and when the event is switched off', async () => {
     const past = await link({ u: '2020-01-01' });
-    expect((await request(app).post('/api/pass/claim').send(past)).status).toBe(410);
+    expect((await claim(past)).status).toBe(410);
     const q = await link({ e: 'gig-off' });
     process.env.EVENT_PASSES_OFF = 'other, gig-off';
     try {
-      expect((await request(app).post('/api/pass/claim').send(q)).status).toBe(410);
+      expect((await claim(q)).status).toBe(410);
     } finally { delete process.env.EVENT_PASSES_OFF; }
     expect(fm.rows).toHaveLength(0);
   });
 
   it('reports how many passes an event has given', async () => {
     const q = await link();
-    await request(app).post('/api/pass/claim').send(q);
+    await claim(q);
     const res = await request(app).get('/api/cards/event/braai-fest').set(ADMIN);
     expect(res.body).toMatchObject({ ok: true, given: 1 });
   });
