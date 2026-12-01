@@ -105,10 +105,18 @@ const tokenRows = () => fm.rows.filter((r) => r.fieldData.Token_Code);
 describe('the switch', () => {
   it('without PAYMENT_GATEWAY=stripe, checkout stays on Paystack (live is untouched)', async () => {
     delete process.env.PAYMENT_GATEWAY;
-    const res = await request(app).post('/api/payments/initialize').send({ email: 'fan@example.com', plan: '7-day' });
+    const res = await request(app).post('/api/payments/initialize').send({ email: 'fan@example.com', plan: '30-day' });
     expect(res.body.authorization_url).toBe('https://checkout.paystack.com/x');
     expect(paystackCalls).toHaveLength(1);
     expect(fake.created).toHaveLength(0);
+  });
+
+  it('with Paystack the only way to pay, nobody is turned away, wherever they are', async () => {
+    delete process.env.PAYMENT_GATEWAY;
+    const plans = await request(app).get('/api/payments/plans').set({ 'CF-IPCountry': 'US' });
+    expect(plans.body.randAllowed).toBe(true);
+    const res = await request(app).post('/api/payments/initialize').set({ 'CF-IPCountry': 'US' }).send({ email: 'fan@example.com', plan: '30-day' });
+    expect(res.body.authorization_url).toBe('https://checkout.paystack.com/x');
   });
 
   it('PAYMENT_GATEWAY=stripe without a key also stays on Paystack', async () => {
@@ -121,17 +129,18 @@ describe('the switch', () => {
 });
 
 describe('Stripe one-off passes', () => {
-  it('opens a Stripe Checkout in rand at the Paystack price, returning to the same callback', async () => {
-    const res = await request(app).post('/api/payments/initialize').send({ email: 'Fan@Example.com', plan: '7-day', source: 'mobile' });
+  // Ian, 2026-12-01: "Pay in US Dollars or Euro" — the pass and the monthly plan, both $2.99.
+  it('opens a Stripe Checkout for the pass at its US-dollar price, returning to the same callback', async () => {
+    const res = await request(app).post('/api/payments/initialize').send({ email: 'Fan@Example.com', plan: '30-day', source: 'mobile' });
     expect(res.status).toBe(200);
     expect(res.body.authorization_url).toMatch(/^https:\/\/checkout\.stripe\.com\//);
     expect(res.body.reference).toMatch(/^cs_test_/);
     const p = fake.created[0];
     expect(p.mode).toBe('payment');
     expect(p.customer_email).toBe('fan@example.com');
-    expect(p.line_items[0].price_data).toMatchObject({ currency: 'zar', unit_amount: 750 });
+    expect(p.line_items[0].price_data).toMatchObject({ currency: 'usd', unit_amount: 299 });
     expect(p.success_url).toMatch(/\/api\/payments\/callback\?source=mobile&reference=\{CHECKOUT_SESSION_ID\}$/);
-    expect(p.metadata).toMatchObject({ plan_id: '7-day', days: '7' });
+    expect(p.metadata).toMatchObject({ plan_id: '30-day', days: '30' });
     expect(paystackCalls).toHaveLength(0);
   });
 
@@ -143,7 +152,7 @@ describe('Stripe one-off passes', () => {
       });
     } } } };
     stripeLib._setStripeClientForTests(refusing);
-    const res = await request(app).post('/api/payments/initialize').send({ email: 'fan@example.com', plan: '1-day' });
+    const res = await request(app).post('/api/payments/initialize').send({ email: 'fan@example.com', plan: '30-day' });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/below the card payment minimum/);
     expect(res.body.error).toMatch(/at least \$0\.50 usd/);   // test keys pass Stripe's own reason through
@@ -199,12 +208,12 @@ describe('Stripe one-off passes', () => {
 });
 
 describe('Stripe subscriptions', () => {
-  it('opens a monthly subscription checkout in rand, with the email on the subscription', async () => {
+  it('opens a monthly subscription checkout at $2.99, with the email on the subscription', async () => {
     const res = await request(app).post('/api/payments/subscribe').send({ email: 'fan@example.com' });
     expect(res.status).toBe(200);
     const p = fake.created[0];
     expect(p.mode).toBe('subscription');
-    expect(p.line_items[0].price_data).toMatchObject({ currency: 'zar', unit_amount: 2999, recurring: { interval: 'month' } });
+    expect(p.line_items[0].price_data).toMatchObject({ currency: 'usd', unit_amount: 299, recurring: { interval: 'month' } });
     expect(p.subscription_data.metadata).toMatchObject({ plan_code: 'stripe:mad-monthly', email: 'fan@example.com' });
     expect(p.success_url).toMatch(/type=subscription&reference=\{CHECKOUT_SESSION_ID\}$/);
   });
@@ -285,7 +294,7 @@ describe('choice mode (Pay in Rand / Pay in Your Choice of Currency)', () => {
 
   it('no button named (older pages, links in inboxes) → Paystack; the Rand button → Paystack', async () => {
     for (const body of [{}, { gateway: 'paystack' }]) {
-      const res = await request(app).post('/api/payments/initialize').send({ email: 'fan@example.com', plan: '1-day', ...body });
+      const res = await request(app).post('/api/payments/initialize').send({ email: 'fan@example.com', plan: '30-day', ...body });
       expect(res.body.authorization_url).toBe('https://checkout.paystack.com/x');
     }
     expect(paystackCalls).toHaveLength(2);
@@ -296,19 +305,53 @@ describe('choice mode (Pay in Rand / Pay in Your Choice of Currency)', () => {
     const res = await request(app).post('/api/payments/initialize').send({ email: 'fan@example.com', plan: '30-day', gateway: 'stripe' });
     expect(res.body.authorization_url).toMatch(/^https:\/\/checkout\.stripe\.com\//);
     expect(fake.created[0].adaptive_pricing).toEqual({ enabled: true });
-    expect(fake.created[0].line_items[0].price_data).toMatchObject({ currency: 'zar', unit_amount: 2999 });
+    expect(fake.created[0].line_items[0].price_data).toMatchObject({ currency: 'usd', unit_amount: 299 });
     const sub = await request(app).post('/api/payments/subscribe').send({ email: 'fan@example.com', gateway: 'stripe' });
     expect(sub.body.reference).toMatch(/^cs_test_/);
     expect(fake.created[1].mode).toBe('subscription');
     expect(paystackCalls).toHaveLength(0);
   });
 
-  it('a pass under the Stripe minimum is turned back before Stripe is asked, pointing to Pay in Rand', async () => {
-    const res = await request(app).post('/api/payments/initialize').send({ email: 'fan@example.com', plan: '7-day', gateway: 'stripe' });
-    expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/starts at R10\.00.*Pay in Rand/);
-    expect(fake.created).toHaveLength(0);
+  it('the rand minimum never turns back the pass or the monthly plan: they have their own dollar price', async () => {
+    process.env.STRIPE_MIN_AMOUNT = '5000';   // R50, above both rand prices
+    const res = await request(app).post('/api/payments/initialize').send({ email: 'fan@example.com', plan: '30-day', gateway: 'stripe' });
+    const sub = await request(app).post('/api/payments/subscribe').send({ email: 'fan@example.com', gateway: 'stripe' });
+    delete process.env.STRIPE_MIN_AMOUNT;
+    expect(res.body.authorization_url).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+    expect(sub.body.reference).toMatch(/^cs_test_/);
+    expect(fake.created.map((c) => c.line_items[0].price_data.currency)).toEqual(['usd', 'usd']);
     expect(paystackCalls).toHaveLength(0);
+  });
+
+  // Ian, 2026-12-01: "can we limit paystack to africa ips" → "Africa, build it".
+  it('outside Africa: dollar prices, no rand, and a rand checkout is refused', async () => {
+    const us = { 'CF-IPCountry': 'US' };
+    const plans = await request(app).get('/api/payments/plans').set(us);
+    expect(plans.body.randAllowed).toBe(false);
+    expect(plans.body.plans[0]).toMatchObject({ id: '30-day', display: '$2.99', usdCents: 299 });
+    expect(plans.headers['cache-control']).toMatch(/no-store/);
+    const sub = await request(app).get('/api/payments/subscription-plan').set(us);
+    expect(sub.body.plan.display).toBe('$2.99/Month');
+    for (const body of [{}, { gateway: 'paystack' }]) {
+      const pass = await request(app).post('/api/payments/initialize').set(us).send({ email: 'fan@example.com', plan: '30-day', ...body });
+      expect(pass.status).toBe(403);
+      expect(pass.body).toMatchObject({ ok: false, useStripe: true });
+      const monthly = await request(app).post('/api/payments/subscribe').set(us).send({ email: 'fan@example.com', ...body });
+      expect(monthly.status).toBe(403);
+    }
+    expect(paystackCalls).toHaveLength(0);
+    const viaStripe = await request(app).post('/api/payments/initialize').set(us).send({ email: 'fan@example.com', plan: '30-day', gateway: 'stripe' });
+    expect(viaStripe.body.authorization_url).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+  });
+
+  it('in Africa, or when the country is unknown, rand stays on offer', async () => {
+    for (const headers of [{ 'CF-IPCountry': 'ZA' }, { 'CF-IPCountry': 'NG' }, {}]) {
+      const plans = await request(app).get('/api/payments/plans').set(headers);
+      expect(plans.body.randAllowed).toBe(true);
+      expect(plans.body.plans[0].display).toBe('R29.99');
+      const res = await request(app).post('/api/payments/initialize').set(headers).send({ email: 'fan@example.com', plan: '30-day', gateway: 'paystack' });
+      expect(res.body.authorization_url).toBe('https://checkout.paystack.com/x');
+    }
   });
 
   it('Mad Mixer stays on Paystack in choice mode (its checkout lives on its own site)', () => {
@@ -318,7 +361,7 @@ describe('choice mode (Pay in Rand / Pay in Your Choice of Currency)', () => {
 
   it('the pages are told there is a choice, and the minimum', async () => {
     const res = await request(app).get('/mobile');
-    expect(res.text).toContain('window.__PAY_CHOICE={"stripeMinCents":1000};');
+    expect(res.text).toContain('window.__PAY_CHOICE={"stripeMinCents":1000,"usd":{"30-day":299,"monthly":299}};');
     delete process.env.PAYMENT_GATEWAY;
     const off = await request(app).get('/mobile');
     expect(off.text).toContain('window.__PAY_CHOICE=false;');

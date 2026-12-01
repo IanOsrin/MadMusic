@@ -47,6 +47,7 @@ import { loadAccessTokens } from './lib/token-store.js';
 import { loadPlaylistByShareId } from './lib/playlist-store.js';
 import { getTrackShareMeta, albumShareMetaFromItems, buildOgTags, inlineJson } from './lib/share-meta.js';
 import { payChoice } from './lib/stripe.js';
+import { warmGeo } from './lib/geo.js';
 import { bumpTaster, readTasterStats } from './lib/taster-stats.js';
 import { resolveRequestOrigin } from './lib/http.js';
 import { createPrecompressedStatic } from './lib/precompressed-static.js';
@@ -1189,6 +1190,10 @@ await warmConnections();
 // Open the semantic album index at boot so the first "Similar albums" request
 // isn't slowed by the (one-time) DB open / S3 download. Non-fatal: if the
 // artifact is absent the route degrades to an empty rail. Off-thread of listen.
+// The visitor-country table (lib/geo.js, "Pay in Rand is for Africa"): loaded in the background
+// shortly after boot so no payment waits for it.
+warmGeo();
+
 if (SUGGESTIONS_ENABLED || PERSONAL_RAIL_ENABLED) {
   initSemanticIndex()
     .then(() => console.log('[MASS] Semantic suggestion index:', JSON.stringify(semanticIndexStatus())))

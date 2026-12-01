@@ -15,7 +15,7 @@
 // Access Token and Payment Handling
     const STORAGE_KEY = 'mass_access_token';
     let accessToken = localStorage.getItem(STORAGE_KEY);
-    let selectedPlan     = '7-day'; // Default plan (matches server PAYSTACK_PLANS keys)
+    let selectedPlan     = '30-day'; // Default plan (matches server PAYSTACK_PLANS keys)
     let selectedPlanType = 'one-time'; // 'one-time' | 'subscription' (trial has its own button)
 
     // Legacy access token variable for compatibility
@@ -31,6 +31,8 @@
         console.log('[Payment] Response data:', data);
         if (data.ok && data.plans) {
           console.log('[Payment] Rendering', data.plans.length, 'plans');
+          // Outside Africa the server prices in US dollars and withholds rand (lib/geo.js).
+          window.__RAND_ALLOWED = data.randAllowed !== false;
           renderPaymentPlans(data.plans);
         } else {
           console.error('[Payment] Invalid response format:', data);
@@ -41,7 +43,7 @@
     }
 
     // PAYMENT_GATEWAY=choice (window.__PAY_CHOICE): #payChoice (app.html) replaces the one button —
-    // "Pay in Rand" (Paystack) and "Pay in Your Choice of Currency" (Stripe). Stripe refuses tiny
+    // "Pay in Rand" (Paystack) and "Pay in US Dollars or Euro" (Stripe). Stripe refuses tiny
     // charges, so its button rests for anything under __PAY_CHOICE.stripeMinCents.
     const planAmounts = {};
 
@@ -49,12 +51,15 @@
       const fx = document.querySelector('#payChoice .pay-choice-fx');
       if (!fx || !window.__PAY_CHOICE) return;
       const min = Number(window.__PAY_CHOICE.stripeMinCents) || 0;
-      const amount = selectedPlanType === 'subscription' ? Infinity : (planAmounts[selectedPlan] ?? Infinity);
+      // The pass and the monthly plan have their own US-dollar price on Stripe (lib/stripe.js).
+      const usd = window.__PAY_CHOICE.usd || {};
+      const usdCents = selectedPlanType === 'subscription' ? usd.monthly : usd[selectedPlan];
+      const amount = (selectedPlanType === 'subscription' || usdCents) ? Infinity : (planAmounts[selectedPlan] ?? Infinity);
       const tooSmall = amount < min;
       fx.disabled = tooSmall;
       fx.querySelector('[data-fx-sub]').textContent = tooSmall
         ? `From R${(min / 100).toFixed(2)} · use Pay in Rand for this one`
-        : 'Dollars, pounds, euros · Stripe';
+        : (usdCents ? `$${(usdCents / 100).toFixed(2)}${selectedPlanType === 'subscription' ? ' a month' : ''} · cards worldwide · Stripe` : 'Cards worldwide · Stripe');
     }
 
     function renderPaymentPlans(plans) {
@@ -69,7 +74,7 @@
             <div class="plan-name">${plan.label}</div>
             <div class="plan-duration">Pay once</div>
           </div>
-          <div class="plan-price" data-zar-cents="${plan.amount}" data-zar-display="${plan.display}">${plan.display}</div>
+          <div class="plan-price"${plan.usdCents ? '' : ` data-zar-cents="${plan.amount}" data-zar-display="${plan.display}"`}>${plan.display}</div>
         </div>
       `).join('');
 
@@ -82,6 +87,16 @@
         plansContainer.classList.add('with-monthly');
         const oldRow = document.getElementById('subscriptionOption');
         if (oldRow) oldRow.hidden = true;
+      }
+      // One column per tile (the 30-day pass + Monthly since 2026-12-01), so no empty slots.
+      plansContainer.style.setProperty('--plan-cols', plansContainer.children.length);
+
+      // Rand is for Africa (2026-12-01): elsewhere only "Pay in US Dollars or Euro" shows.
+      const randBtn = document.querySelector('#payChoice .pay-choice-rand');
+      if (randBtn) {
+        const randOk = window.__RAND_ALLOWED !== false;
+        randBtn.style.display = randOk ? '' : 'none';
+        randBtn.closest('.pay-choice').style.gridTemplateColumns = randOk ? '' : '1fr';
       }
 
       // Inject local-currency hints once geolocation + exchange rate are ready

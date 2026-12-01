@@ -4561,7 +4561,7 @@
     /* Passes render as a compact pill row (discovery.js injects .plan-option) */
     .payment-plans {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(var(--plan-cols, 3), minmax(0, 1fr));
       gap: 10px;
       margin-bottom: 10px;
     }
@@ -4634,7 +4634,7 @@
     .subscription-option .plan-price { order: 2; align-items: flex-end; font-size: 15px; }
     .subscription-option[hidden] { display: none; }
     /* Monthly as the fourth tile beside the passes (discovery.js moves it in) */
-    .payment-plans.with-monthly { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; }
+    .payment-plans.with-monthly { grid-template-columns: repeat(var(--plan-cols, 4), minmax(0, 1fr)); margin-bottom: 14px; }
     .plan-per { font-size: 11px; font-weight: 500; color: rgba(255, 255, 255, 0.5); margin-left: 1px; }
     #subscriptionPlanPrice { flex-direction: row; align-items: baseline; justify-content: center; }
     /* Two pay buttons side by side need a little more width than the one button did */
@@ -4857,7 +4857,7 @@
       .pay-choice { grid-template-columns: 1fr; }
       .pay-choice .pay-choice-arrow { display: inline; }
       .payment-overlay { padding-top: 28px; }
-      .payment-plans { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .payment-plans { grid-template-columns: repeat(var(--plan-cols, 3), minmax(0, 1fr)); gap: 8px; }
       .gate-card { padding: 20px 16px 16px; }
       .gate-tab { padding: 9px 14px; font-size: 13px; }
     }
