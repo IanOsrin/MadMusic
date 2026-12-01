@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
+  <meta name="robots" content="noindex">
+  <title>Start your MAD card</title>
+  <!-- A cash voucher card's QR code opens /card?c=<code>. The buyer types an email (Ian,
+       2026-12-01: every QR code needs one — any well-formed address for now) and POST
+       /api/card/redeem writes it onto the card; only then does the code sign in (lib/auth.js).
+       The card was paid for in cash, so this is not a purchase surface. -->
+  <style>
+    :root { --bg:#121212; --card:#1d1d22; --line:#2c2c33; --text:#f2f2f2; --muted:#b3b3bb; --accent:#8b5cf6; --accent2:#a78bfa; --bad:#ff8a8a; --good:#7ee2a8; }
+    * { box-sizing:border-box; }
+    html, body { margin:0; background:var(--bg); color:var(--text); }
+    body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; min-height:100vh; display:flex; justify-content:center;
+           padding:max(28px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); }
+    main { width:100%; max-width:420px; text-align:center; }
+    .logo { display:block; height:46px; width:auto; margin:4px auto 22px; }
+    h1 { font-size:1.7rem; line-height:1.2; margin:0 0 8px; }
+    .lede { color:var(--muted); line-height:1.5; margin:0 0 22px; }
+    form { text-align:left; }
+    label { display:block; font-weight:600; margin:0 0 8px; }
+    input { width:100%; padding:14px; border-radius:12px; border:1px solid var(--line); background:#0d0d10; color:var(--text); font:inherit; font-size:1.05rem; margin:0 0 14px; }
+    input#cardCode { font-family:ui-monospace,Menlo,monospace; letter-spacing:.06em; text-transform:uppercase; }
+    .btn { display:block; width:100%; margin:0 0 12px; padding:16px 18px; border-radius:16px; border:1px solid transparent; text-align:center;
+           background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; font:inherit; font-size:1.12rem; font-weight:700; text-decoration:none; cursor:pointer; }
+    .btn[disabled] { opacity:.6; cursor:default; }
+    .btn:focus-visible, input:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+    .msg { line-height:1.5; margin:4px 0 12px; text-align:center; }
+    .msg.bad { color:var(--bad); }
+    .msg.good { color:var(--good); font-weight:700; }
+    .fine { color:var(--muted); font-size:.86rem; line-height:1.45; margin:14px 0 0; text-align:center; }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="logo" src="/img/Madmusiclogonew-dark.png" alt="MAD — Music Africa Direct" width="160" height="46">
+    <h1>Start your MAD card</h1>
+    <p class="lede">100 years of South African music, from the original Gallo masters.</p>
+
+    <form id="cardForm" novalidate>
+      <label for="cardCode">Card code</label>
+      <input id="cardCode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="MASS-XXX-XXX">
+      <label for="cardEmail">Your email</label>
+      <input type="email" id="cardEmail" autocomplete="email" inputmode="email" placeholder="you@example.com">
+      <button class="btn" id="startBtn" type="submit">Start listening</button>
+    </form>
+    <p class="msg" id="msg" role="status" hidden></p>
+    <a class="btn" id="listenBtn" href="/" hidden>Start listening</a>
+    <p class="fine" id="fine">Your days begin now. Use the same email to open this card on another phone.</p>
+  </main>
+
+  <script>
+  (function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var msg = $('msg');
+    var say = function (text, kind) { msg.textContent = text; msg.className = 'msg ' + (kind || ''); msg.hidden = false; };
+    var q = new URLSearchParams(location.search);
+    var code = (q.get('c') || '').trim().toUpperCase();
+    if (code) {
+      $('cardCode').value = code;
+      // Keep the code out of the address bar and browser history.
+      history.replaceState({}, document.title, location.pathname);
+      $('cardEmail').focus();
+    }
+    try { sessionStorage.setItem('mad_taster', JSON.stringify({ campaign: 'card' })); } catch (e) {}
+
+    $('cardForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var c = $('cardCode').value.trim().toUpperCase();
+      var email = $('cardEmail').value.trim();
+      if (!c) { say('Please type the code printed on your card.', 'bad'); return; }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { say('Please type your email address.', 'bad'); return; }
+      var btn = $('startBtn');
+      btn.disabled = true;
+      btn.textContent = 'Starting your card…';
+      msg.hidden = true;
+      fetch('/api/card/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: c, email: email }) })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (data) {
+          if (data && data.ok && data.token) {
+            try {
+              localStorage.setItem('mass_access_token', String(data.token).trim().toUpperCase());
+              localStorage.removeItem('mass_access_token_info');
+            } catch (e) {}
+            try { window.umami && window.umami.track('card-start', {}); } catch (e) {}
+            $('cardForm').hidden = true;
+            $('fine').hidden = true;
+            $('listenBtn').hidden = false;
+            say('You’re in' + (data.days ? ' for ' + data.days + ' days' : '') + '. Enjoy the music!', 'good');
+            return;
+          }
+          say((data && data.error) || 'Something went wrong. Please try again.', 'bad');
+          btn.disabled = false;
+          btn.textContent = 'Start listening';
+        })
+        .catch(function () {
+          say('No connection. Please check your internet and try again.', 'bad');
+          btn.disabled = false;
+          btn.textContent = 'Start listening';
+        });
+    });
+  })();
+  </script>
+</body>
+</html>

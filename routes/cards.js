@@ -3,13 +3,15 @@
  *
  *   /api/cards/*      admin only (X-Admin-Key): make, list and switch off card batches; sign an
  *                     event's QR link. Driven by the page at /admin/cards.
- *   /api/pass/claim   public: an event QR's page asks for a pass here.
+ *   /api/pass/claim   public: an event QR's page asks for a pass here (with an email).
+ *   /api/card/redeem  public: a voucher card's page (/card) starts the card with an email.
  *
  * See lib/voucher-cards.js (the codes) and lib/event-passes.js (the signed event link).
  */
 import { Router } from 'express';
 import { requireAdminKey } from './admin.js';
-import { makeBatch, batchCards, summarise, listBatches, switchOffBatch, eventPassCount, mintEventPass } from '../lib/voucher-cards.js';
+import { makeBatch, batchCards, summarise, listBatches, switchOffBatch, eventPassCount, mintEventPass, redeemCard } from '../lib/voucher-cards.js';
+import { isStrictEmail } from '../lib/validators.js';
 import { signPass, checkPassLink, cleanEventId } from '../lib/event-passes.js';
 import { APP_BASE_URL } from '../lib/trial-links.js';
 
@@ -90,16 +92,20 @@ passRouter.post('/claim', async (req, res) => {
   const check = checkPassLink(req.body || {});
   if (!check.ok) return res.status(check.status).json({ ok: false, error: check.error });
   const { e, h, m } = check.pass;
+  // Every pass carries an email (Ian, 2026-12-01). Any well-formed address for now — no check that
+  // it is real, no one-per-email rule; both to be tightened before the live site.
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!isStrictEmail(email)) return res.status(400).json({ ok: false, error: 'Please type your email address.' });
   try {
     // No limit (m = 0): nothing to count, so no queue and no FileMaker read — just make the code.
-    const out = m === 0 ? { token: await mintEventPass(e, h) } : await inTurn(e, async () => {
+    const out = m === 0 ? { token: await mintEventPass(e, h, email) } : await inTurn(e, async () => {
       let c = counts.get(e);
       if (!c || Date.now() - c.at > COUNT_TTL_MS) {
         c = { n: await eventPassCount(e), at: Date.now() };
         counts.set(e, c);
       }
       if (c.n >= m) return { full: true };
-      const token = await mintEventPass(e, h);
+      const token = await mintEventPass(e, h, email);
       c.n += 1;
       return { token };
     });
@@ -109,6 +115,26 @@ passRouter.post('/claim', async (req, res) => {
   } catch (err) {
     console.error(`[cards] Event pass for ${e} failed:`, err?.message || err);
     res.status(502).json({ ok: false, error: 'We could not make your pass just now. Please try again in a minute.' });
+  }
+});
+
+// ── Public: start a voucher card with an email ────────────────────────────────
+export const cardRouter = Router();
+
+cardRouter.post('/redeem', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!isStrictEmail(email)) return res.status(400).json({ ok: false, error: 'Please type your email address.' });
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  try {
+    // One card at a time, so two people typing the same code together can't both claim it.
+    const out = await inTurn(`card:${code}`, () => redeemCard(code, email));
+    if (!out.ok) return res.status(out.status).json({ ok: false, error: out.error });
+    console.log(`[cards] Card ${out.code} started (${out.days} days)`);
+    res.json({ ok: true, token: out.code, days: out.days });
+  } catch (err) {
+    console.error('[cards] Card start failed:', err?.message || err);
+    res.status(502).json({ ok: false, error: 'We could not start your card just now. Please try again in a minute.' });
   }
 });
 

@@ -8,7 +8,8 @@
   <title>Free event pass — MAD</title>
   <!-- An event's QR code (/pass?e=…&h=…&u=…&m=…&s=…, signed — lib/event-passes.js). Each scan asks
        POST /api/pass/claim for a fresh code; the server checks the signature, the last day, the
-       switch-off list and the use limit. A free pass is not a purchase, so it shows in the app too. -->
+       switch-off list and the use limit. A free pass is not a purchase, so it shows in the app too.
+       Every pass carries an email (Ian, 2026-12-01) — any well-formed address for now. -->
   <style>
     :root { --bg:#121212; --card:#1d1d22; --line:#2c2c33; --text:#f2f2f2; --muted:#b3b3bb; --accent:#8b5cf6; --accent2:#a78bfa; --bad:#ff8a8a; --good:#7ee2a8; }
     * { box-sizing:border-box; }
@@ -24,6 +25,9 @@
            background:var(--card); color:var(--text); font:inherit; font-size:1.12rem; font-weight:700; text-decoration:none; cursor:pointer; }
     .btn.primary { background:linear-gradient(135deg,var(--accent),var(--accent2)); border-color:transparent; color:#fff; }
     .btn[disabled] { opacity:.6; cursor:default; }
+    label { display:block; text-align:left; font-weight:600; margin:0 0 8px; }
+    input[type=email] { width:100%; padding:14px; border-radius:12px; border:1px solid var(--line); background:#0d0d10; color:var(--text); font:inherit; font-size:1.05rem; margin:0 0 12px; }
+    input:focus-visible { outline:3px solid #fff; outline-offset:2px; }
     .btn:focus-visible { outline:3px solid #fff; outline-offset:2px; }
     .msg { line-height:1.5; margin:12px 0 0; }
     .msg.bad { color:var(--bad); }
@@ -40,11 +44,15 @@
     <h1 id="title">Your free event pass</h1>
     <p class="lede" id="lede">100 years of South African music, from the original Gallo masters.</p>
 
+    <div id="emailBox">
+      <label for="passEmail">Your email</label>
+      <input type="email" id="passEmail" autocomplete="email" inputmode="email" placeholder="you@example.com">
+    </div>
     <button class="btn primary" id="claimBtn" type="button">Start listening free</button>
     <a class="btn primary" id="listenBtn" href="/" hidden>Start listening</a>
     <p class="msg" id="msg" role="status" hidden></p>
     <p class="fine" id="haveCode" hidden>This phone already has a MAD code. <a href="#" id="useAnyway">Use the event pass instead</a></p>
-    <p class="fine">No card, no sign-up. When the pass ends you can <a href="/go?src=event">subscribe or start a free trial</a>.</p>
+    <p class="fine">No card needed, just your email. When the pass ends you can <a href="/go?src=event">subscribe or start a free trial</a>.</p>
   </main>
 
   <script>
@@ -79,6 +87,7 @@
         localStorage.setItem(KEY, String(code).trim().toUpperCase());
       } catch (e) {}
       $('claimBtn').hidden = true;
+      $('emailBox').hidden = true;
       $('haveCode').hidden = true;
       $('listenBtn').hidden = false;
       say('You’re in for ' + span + '. Enjoy the music!', 'good');
@@ -89,9 +98,11 @@
     if (mine) {
       // This phone already claimed this event's pass: sign in with it again rather than take another.
       $('claimBtn').textContent = 'Carry on listening';
+      $('emailBox').hidden = true;
     } else if (current) {
       // Don't silently replace someone's subscription code with a short pass.
       $('claimBtn').hidden = true;
+      $('emailBox').hidden = true;
       $('listenBtn').hidden = false;
       $('haveCode').hidden = false;
     }
@@ -100,15 +111,18 @@
       $('haveCode').hidden = true;
       $('listenBtn').hidden = true;
       $('claimBtn').hidden = false;
+      $('emailBox').hidden = false;
     });
 
     $('claimBtn').addEventListener('click', function () {
       if (mine) { signIn(mine); location.href = '/'; return; }
+      var email = $('passEmail').value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { say('Please type your email address.', 'bad'); $('passEmail').focus(); return; }
       var btn = $('claimBtn');
       btn.disabled = true;
       btn.textContent = 'Getting your pass…';
       msg.hidden = true;
-      fetch('/api/pass/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(link) })
+      fetch('/api/pass/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ email: email }, link)) })
         .then(function (r) { return r.json().catch(function () { return {}; }); })
         .then(function (data) {
           if (data && data.ok && data.token) {
