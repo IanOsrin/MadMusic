@@ -59,4 +59,17 @@ describe('native app purchase guards', () => {
     }
     expect(offenders).toEqual([])
   })
+
+  // The QR poster page (/go, 2026-12-01) is its own small page, so it carries its own guard: the
+  // Subscribe button starts hidden and is only shown when NOT in the shell, and CSS hides it too.
+  it('withholds Subscribe on the QR page (/go) inside the native shell', () => {
+    const go = readFileSync(join(process.cwd(), 'public/go.html'), 'utf8')
+    expect(go).toMatch(/Capacitor\.isNativePlatform\(\)/)
+    expect(go).toMatch(/classList\.add\(['"]native-app['"]\)/)
+    expect(go).toMatch(/html\.native-app \.web-only\s*\{\s*display:\s*none\s*!important/)
+    const sub = go.match(/<a [^>]*id="subBtn"[^>]*>/)[0]
+    expect(sub).toMatch(/class="[^"]*web-only/)
+    expect(sub).toMatch(/\bhidden\b/)
+    expect(go).toMatch(/if \(!native\) \$\('subBtn'\)\.hidden = false/)
+  })
 })

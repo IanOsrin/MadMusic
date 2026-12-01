@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
+  <meta name="robots" content="noindex">
+  <title>Free event pass — MAD</title>
+  <!-- An event's QR code (/pass?e=…&h=…&u=…&m=…&s=…, signed — lib/event-passes.js). Each scan asks
+       POST /api/pass/claim for a fresh code; the server checks the signature, the last day, the
+       switch-off list and the use limit. A free pass is not a purchase, so it shows in the app too. -->
+  <style>
+    :root { --bg:#121212; --card:#1d1d22; --line:#2c2c33; --text:#f2f2f2; --muted:#b3b3bb; --accent:#8b5cf6; --accent2:#a78bfa; --bad:#ff8a8a; --good:#7ee2a8; }
+    * { box-sizing:border-box; }
+    html, body { margin:0; background:var(--bg); color:var(--text); }
+    body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; min-height:100vh; display:flex; justify-content:center;
+           padding:max(28px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); }
+    main { width:100%; max-width:420px; text-align:center; }
+    .logo { display:block; height:46px; width:auto; margin:4px auto 22px; }
+    .badge { display:inline-block; padding:6px 12px; border-radius:999px; background:var(--card); border:1px solid var(--line); color:var(--accent2); font-weight:700; font-size:.85rem; margin:0 0 14px; text-transform:capitalize; }
+    h1 { font-size:1.75rem; line-height:1.2; margin:0 0 8px; }
+    .lede { color:var(--muted); line-height:1.5; margin:0 0 24px; }
+    .btn { display:block; width:100%; margin:0 0 12px; padding:16px 18px; border-radius:16px; border:1px solid var(--line);
+           background:var(--card); color:var(--text); font:inherit; font-size:1.12rem; font-weight:700; text-decoration:none; cursor:pointer; }
+    .btn.primary { background:linear-gradient(135deg,var(--accent),var(--accent2)); border-color:transparent; color:#fff; }
+    .btn[disabled] { opacity:.6; cursor:default; }
+    .btn:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+    .msg { line-height:1.5; margin:12px 0 0; }
+    .msg.bad { color:var(--bad); }
+    .msg.good { color:var(--good); font-weight:700; }
+    .fine { color:var(--muted); font-size:.86rem; line-height:1.45; margin:14px 0 0; }
+    .fine a { color:var(--accent2); }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="logo" src="/img/Madmusiclogonew-dark.png" alt="MAD — Music Africa Direct" width="160" height="46">
+    <div class="badge" id="eventName" hidden></div>
+    <h1 id="title">Your free event pass</h1>
+    <p class="lede" id="lede">100 years of South African music, from the original Gallo masters.</p>
+
+    <button class="btn primary" id="claimBtn" type="button">Start listening free</button>
+    <a class="btn primary" id="listenBtn" href="/" hidden>Start listening</a>
+    <p class="msg" id="msg" role="status" hidden></p>
+    <p class="fine" id="haveCode" hidden>This phone already has a MAD code. <a href="#" id="useAnyway">Use the event pass instead</a></p>
+    <p class="fine">No card, no sign-up. When the pass ends you can <a href="/go?src=event">subscribe or start a free trial</a>.</p>
+  </main>
+
+  <script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var link = { e: q.get('e') || '', h: q.get('h') || '', u: q.get('u') || '', m: q.get('m') || '', s: q.get('s') || '' };
+    var hours = parseInt(link.h, 10);
+    var $ = function (id) { return document.getElementById(id); };
+    var msg = $('msg');
+    var say = function (text, kind) { msg.textContent = text; msg.className = 'msg ' + (kind || ''); msg.hidden = false; };
+    var span = hours >= 24 && hours % 24 === 0 ? (hours / 24) + (hours === 24 ? ' day' : ' days') : hours + (hours === 1 ? ' hour' : ' hours');
+
+    if (!link.e || !link.s || !(hours > 0)) {
+      $('claimBtn').hidden = true;
+      say('This event link is not complete. Please scan the QR code again.', 'bad');
+      return;
+    }
+    $('eventName').textContent = link.e.replace(/-/g, ' ');
+    $('eventName').hidden = false;
+    $('title').textContent = 'Free ' + span + ' of MAD';
+    $('lede').textContent = 'Stream 100 years of South African music from the original Gallo masters — free for ' + span + '.';
+
+    // Anything bought after the pass is credited to this event in the stats.
+    try { sessionStorage.setItem('mad_taster', JSON.stringify({ campaign: 'event-' + link.e })); } catch (e) {}
+
+    var KEY = 'mad_pass_' + link.e;
+    var get = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    var signIn = function (code) {
+      try {
+        localStorage.setItem('mass_access_token', String(code).trim().toUpperCase());
+        localStorage.removeItem('mass_access_token_info');
+        localStorage.setItem(KEY, String(code).trim().toUpperCase());
+      } catch (e) {}
+      $('claimBtn').hidden = true;
+      $('haveCode').hidden = true;
+      $('listenBtn').hidden = false;
+      say('You’re in for ' + span + '. Enjoy the music!', 'good');
+    };
+
+    var current = get('mass_access_token');
+    var mine = get(KEY);
+    if (mine) {
+      // This phone already claimed this event's pass: sign in with it again rather than take another.
+      $('claimBtn').textContent = 'Carry on listening';
+    } else if (current) {
+      // Don't silently replace someone's subscription code with a short pass.
+      $('claimBtn').hidden = true;
+      $('listenBtn').hidden = false;
+      $('haveCode').hidden = false;
+    }
+    $('useAnyway').addEventListener('click', function (ev) {
+      ev.preventDefault();
+      $('haveCode').hidden = true;
+      $('listenBtn').hidden = true;
+      $('claimBtn').hidden = false;
+    });
+
+    $('claimBtn').addEventListener('click', function () {
+      if (mine) { signIn(mine); location.href = '/'; return; }
+      var btn = $('claimBtn');
+      btn.disabled = true;
+      btn.textContent = 'Getting your pass…';
+      msg.hidden = true;
+      fetch('/api/pass/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(link) })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (data) {
+          if (data && data.ok && data.token) {
+            try { window.umami && window.umami.track('event-pass', { event: link.e }); } catch (e) {}
+            signIn(data.token);
+            return;
+          }
+          say((data && data.error) || 'Something went wrong. Please try again.', 'bad');
+          btn.disabled = false;
+          btn.textContent = 'Start listening free';
+        })
+        .catch(function () {
+          say('No connection. Please check your internet and try again.', 'bad');
+          btn.disabled = false;
+          btn.textContent = 'Start listening free';
+        });
+    });
+  })();
+  </script>
+</body>
+</html>

@@ -651,6 +651,9 @@ async function startCheckout(planId, isSubscription = false, gateway = '') {
     window._updatePlanPayChoice?.();
   };
 
+  // Credit the QR poster / taster link that brought this buyer (routes/payments.js).
+  let via = null;
+  try { const t = JSON.parse(sessionStorage.getItem('mad_taster') || 'null'); if (t && t.campaign) via = { campaign: t.campaign }; } catch (e) {}
   try {
     // Subscription → /subscribe (Paystack plan); passes → /initialize. Both come back to
     // /mobile.html?payment=success&token=… via the callback (source=mobile).
@@ -660,6 +663,7 @@ async function startCheckout(planId, isSubscription = false, gateway = '') {
       body: JSON.stringify({
         ...(isSubscription ? { email, source: 'mobile' } : { email, plan: planId, source: 'mobile' }),
         ...(gateway ? { gateway } : {}),
+        ...(via ? { via } : {}),
       })
     });
     const data = await response.json();

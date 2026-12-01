@@ -217,6 +217,8 @@
         const endpoint = isSubscription ? '/api/payments/subscribe' : '/api/payments/initialize';
         const payload  = isSubscription  ? { email } : { email, plan: selectedPlan };
         if (gateway) payload.gateway = gateway;
+        // Credit the QR poster / taster link that brought this buyer (routes/payments.js).
+        try { const via = JSON.parse(sessionStorage.getItem('mad_taster') || 'null'); if (via && via.campaign) payload.via = { campaign: via.campaign }; } catch (e) {}
         const btnLabel = submitBtn === paymentSubmitBtn
           ? (isSubscription ? 'Subscribe' : 'Continue to Payment')
           : restore;

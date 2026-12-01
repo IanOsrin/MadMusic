@@ -18,7 +18,7 @@ import { readEvent, isSubscriptionCharge, findSubscriptionRecord, linkSubscripti
 import { wasAccountDeleted } from '../lib/account-delete.js';
 import { pendingPaymentsCache, processedWebhookEventsCache } from '../cache.js';
 import { isStrictEmail } from '../lib/validators.js';
-import { bumpTaster } from '../lib/taster-stats.js';
+import { bumpTaster, cleanCampaign } from '../lib/taster-stats.js';
 import { SUBSCRIPTION_DAYS_MIN, SUBSCRIPTION_DAYS_MAX } from '../lib/constants.js';
 import {
   isStripeReference, createOneOffCheckout, createSubscriptionCheckout,
@@ -36,6 +36,14 @@ function randWithheld(req) {
 }
 const RAND_IS_FOR_AFRICA = 'Pay in Rand is for buyers in Africa. Please choose Pay in US Dollars or Euro.';
 const usdDisplay = (cents) => `$${(cents / 100).toFixed(2)}`;
+
+// Which poster or landing brought this buyer (QR posters /go?src=…, taster links): the pages send
+// `via: { campaign }`. It rides in the payment's metadata so the sale can be credited on return
+// (the callback below) and shows in the Paystack/Stripe dashboards. Null when none was sent.
+function viaCampaign(body) {
+  const v = body?.via;
+  return v && typeof v === 'object' && v.campaign ? cleanCampaign(v.campaign) : null;
+}
 
 /** Where this site lives (APP_URL, else the request's own host — trust-proxy aware). */
 function appBase(req) {
@@ -130,6 +138,7 @@ router.get('/subscription-plan', (req, res) => {
 router.post('/initialize', async (req, res) => {
   try {
     const { email, plan, source } = req.body;
+    const via = viaCampaign(req.body);
 
     if (!isStrictEmail(email)) {
       return res.status(400).json({ ok: false, error: 'Valid email is required' });
@@ -156,11 +165,12 @@ router.post('/initialize', async (req, res) => {
         amountCents: usd || selectedPlan.amount,
         currency: usd ? 'usd' : 'zar',
         name: `MAD — ${selectedPlan.label}`,
-        metadata: { plan_id: plan, plan_label: selectedPlan.label, days: selectedPlan.days, source: isMobile ? 'mobile' : 'desktop' },
+        metadata: { plan_id: plan, plan_label: selectedPlan.label, days: selectedPlan.days, source: isMobile ? 'mobile' : 'desktop', ...(via ? { via } : {}) },
         successUrl: withStripeRef(`${appBase(req)}/api/payments/callback${isMobile ? '?source=mobile' : ''}`),
         cancelUrl: `${appBase(req)}${isMobile ? '/mobile.html' : '/'}`,
       });
       console.log(`[MASS] Stripe checkout opened: ${out.reference} (${plan})`);
+      if (via) bumpTaster({ kind: 'checkout', campaign: via }).catch(() => {});
       return res.json({ ok: true, authorization_url: out.url, reference: out.reference });
     }
 
@@ -189,7 +199,8 @@ router.post('/initialize', async (req, res) => {
         plan_id: plan,
         plan_label: selectedPlan.label,
         days: selectedPlan.days,
-        source: source === 'mobile' ? 'mobile' : 'desktop'
+        source: source === 'mobile' ? 'mobile' : 'desktop',
+        ...(via ? { via } : {})
       }
     };
     // Don't log the full payload — it contains the customer email (PII).
@@ -198,6 +209,7 @@ router.post('/initialize', async (req, res) => {
     const data = await paystackRequest('POST', '/transaction/initialize', paystackPayload);
 
     console.log(`[MASS] Payment initialized: ${data.data.reference} (${plan}, ${email})`);
+    if (via) bumpTaster({ kind: 'checkout', campaign: via }).catch(() => {});
 
     res.json({
       ok: true,
@@ -416,6 +428,7 @@ async function ensureSubscriptionCode({ reference, email, subscriptionCode, plan
 router.post('/subscribe', async (req, res) => {
   try {
     const { email, source } = req.body;
+    const via = viaCampaign(req.body);
 
     if (!isStrictEmail(email)) {
       return res.status(400).json({ ok: false, error: 'Valid email is required' });
@@ -432,11 +445,12 @@ router.post('/subscribe', async (req, res) => {
       const out = await createSubscriptionCheckout({
         email: email.trim().toLowerCase(),
         planCode: STRIPE_PLAN_MAD,
-        metadata: { source: src },
+        metadata: { source: src, ...(via ? { via } : {}) },
         successUrl: withStripeRef(`${appBase(req)}/api/payments/callback?source=${src}&type=subscription`),
         cancelUrl: `${appBase(req)}${src === 'mobile' ? '/mobile.html' : '/'}`,
       });
       console.log(`[MASS] Stripe subscription checkout opened: ${out.reference}`);
+      if (via) bumpTaster({ kind: 'checkout', campaign: via }).catch(() => {});
       return res.json({ ok: true, authorization_url: out.url, reference: out.reference });
     }
 
@@ -461,7 +475,8 @@ router.post('/subscribe', async (req, res) => {
       metadata: {
         payment_type: 'subscription',
         plan_code:    PAYSTACK_SUBSCRIPTION_PLAN.code,
-        source:       source === 'mobile' ? 'mobile' : 'desktop'
+        source:       source === 'mobile' ? 'mobile' : 'desktop',
+        ...(via ? { via } : {})
       }
     };
 
@@ -470,6 +485,7 @@ router.post('/subscribe', async (req, res) => {
     const data = await paystackRequest('POST', '/transaction/initialize', paystackPayload);
 
     console.log(`[MASS] Subscription checkout initialized: ${data.data.reference} (${email})`);
+    if (via) bumpTaster({ kind: 'checkout', campaign: via }).catch(() => {});
     res.json({
       ok: true,
       authorization_url: data.data.authorization_url,
@@ -563,6 +579,11 @@ router.get('/callback', async (req, res) => {
       tokenCode: token.code,
       timestamp: Date.now()
     });
+
+    // A sale from a QR poster / landing: credit its campaign once, here on the buyer's return.
+    // Payments finished only by a webhook (buyer closed the tab, bank approval later) are not
+    // counted, so this is a floor, not a total — the Paystack/Stripe metadata carries `via` too.
+    if (metadata.via && !token.existed) bumpTaster({ kind: 'sale', campaign: metadata.via }).catch(() => {});
 
     back(`payment=success&token=${encodeURIComponent(token.code)}`);
   } catch (err) {
