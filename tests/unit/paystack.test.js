@@ -43,9 +43,10 @@ describe('verifyPaystackWebhook', () => {
 });
 
 describe('PAYSTACK_PLANS catalogue', () => {
-  it('contains 1/7/30-day plans with kobo amounts', () => {
-    expect(PAYSTACK_PLANS['1-day'].amount).toBe(250);
-    expect(PAYSTACK_PLANS['7-day'].amount).toBe(750);
+  // Ian, 2026-12-01: "we are going to lose the 1 day and 7 day options, all we will offer is the
+  // 30 day option and Subscription".
+  it('offers only the 30-day pass (the monthly subscription is its own plan)', () => {
+    expect(Object.keys(PAYSTACK_PLANS)).toEqual(['30-day']);
     expect(PAYSTACK_PLANS['30-day'].amount).toBe(2999);
   });
 

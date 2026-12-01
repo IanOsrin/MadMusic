@@ -1,7 +1,7 @@
 // Auth + access-token flow for the mobile app.
 
-import { elements, state } from './state.js?v=58';
-import { showToast } from './util.js?v=58';
+import { elements, state } from './state.js?v=59';
+import { showToast } from './util.js?v=59';
 
 export function logout() {
       localStorage.removeItem('mass_access_token');
@@ -485,11 +485,13 @@ export async function buyAccess({ pick = '' } = {}) {
     const res  = await fetch('/api/payments/plans');
     const data = await res.json();
     if (res.ok && Array.isArray(data.plans)) plans = data.plans;
+    // Outside Africa the server prices in US dollars and withholds rand (lib/geo.js).
+    window.__RAND_ALLOWED = data.randAllowed !== false;
   } catch { /* fall through to the fallback below */ }
 
-  // Never block a sale on a failed lookup: offer the mid plan as before.
+  // Never block a sale on a failed lookup: offer the 30-day pass (the only pass since 2026-12-01).
   if (!plans.length) {
-    plans = [{ id: '7-day', label: '7 Day Access', days: 7, display: 'R7.50', amount: 750 }];
+    plans = [{ id: '30-day', label: '30 Day Access', days: 30, display: 'R29.99', amount: 2999 }];
   }
 
   // The monthly subscription (desktop had it; phones only offered passes until 2026-09-27).
@@ -522,10 +524,10 @@ const PLAN_PAY_CHOICE_HTML = `
       <span class="pay-choice-arrow" aria-hidden="true">&rarr;</span>
     </button>
     <button type="button" class="pay-choice-btn pay-choice-fx" data-gateway="stripe">
-      <span class="pay-choice-glyph" aria-hidden="true">$&thinsp;&euro;&thinsp;&pound;</span>
+      <span class="pay-choice-glyph" aria-hidden="true">$&thinsp;&euro;</span>
       <span class="pay-choice-text">
-        <span class="pay-choice-title">Pay in Your Choice of Currency</span>
-        <span class="pay-choice-sub" data-fx-sub>Dollars, pounds, euros &middot; Stripe</span>
+        <span class="pay-choice-title">Pay in US Dollars or Euro</span>
+        <span class="pay-choice-sub" data-fx-sub>Cards worldwide &middot; Stripe</span>
       </span>
       <span class="pay-choice-arrow" aria-hidden="true">&rarr;</span>
     </button>
@@ -543,7 +545,7 @@ function showPlanPicker(plans, monthly = null, pick = '') {
       <button type="button" class="guest-paywall-close" id="plan-picker-close" aria-label="Close">&times;</button>
       <div class="guest-paywall-icon">🎟️</div>
       <h3>Choose your access</h3>
-      <p>Unlimited streaming. Subscribe monthly, or buy a pass for the period you pick — passes are paid once, no card stored.</p>
+      <p>Unlimited streaming. Subscribe monthly, or buy a 30-day pass — paid once, no card stored.</p>
       <div class="plan-list">
         ${monthly ? `
           <button type="button" class="plan-row plan-row-best${picked === 'sub' ? ' plan-row-picked' : ''}" data-sub="1">
@@ -573,6 +575,11 @@ function showPlanPicker(plans, monthly = null, pick = '') {
 
   overlay.addEventListener('click', (e) => { if (e.target === overlay) closePlanPicker(); });
   document.getElementById('plan-picker-close').addEventListener('click', closePlanPicker);
+  // Rand is for Africa (2026-12-01): elsewhere only "Pay in US Dollars or Euro" shows.
+  if (choice && window.__RAND_ALLOWED === false) {
+    const rand = overlay.querySelector('.pay-choice-rand');
+    if (rand) { rand.style.display = 'none'; rand.closest('.pay-choice').style.gridTemplateColumns = '1fr'; }
+  }
   if (choice) {
     let current = picked;   // 'sub', a plan id, or '' (nothing picked yet)
     const min = Number(choice.stripeMinCents) || 0;
@@ -580,14 +587,17 @@ function showPlanPicker(plans, monthly = null, pick = '') {
       for (const row of overlay.querySelectorAll('.plan-row')) {
         row.classList.toggle('plan-row-picked', (row.dataset.sub === '1' ? 'sub' : row.dataset.plan) === current);
       }
-      const amount = current === 'sub' ? Infinity : Number(plans.find((p) => p.id === current)?.amount ?? Infinity);
+      // The pass and the monthly plan have their own US-dollar price on Stripe (lib/stripe.js).
+      const usd = choice.usd || {};
+      const usdCents = current === 'sub' ? usd.monthly : usd[current];
+      const amount = (current === 'sub' || usdCents) ? Infinity : Number(plans.find((p) => p.id === current)?.amount ?? Infinity);
       const rand = overlay.querySelector('.pay-choice-rand');
       const fx = overlay.querySelector('.pay-choice-fx');
       rand.disabled = !current;
       fx.disabled = !current || amount < min;
       fx.querySelector('[data-fx-sub]').textContent = current && amount < min
         ? `From R${(min / 100).toFixed(2)} · use Pay in Rand for this one`
-        : 'Dollars, pounds, euros · Stripe';
+        : (current && usdCents ? `$${(usdCents / 100).toFixed(2)}${current === 'sub' ? ' a month' : ''} · cards worldwide · Stripe` : 'Cards worldwide · Stripe');
     };
     window._updatePlanPayChoice = update;
     for (const row of overlay.querySelectorAll('.plan-row')) {

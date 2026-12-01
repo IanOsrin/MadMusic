@@ -36,6 +36,7 @@
     "@capacitor/ios": "^8.5.1",
     "@capacitor/share": "^8.0.2",
     "@huggingface/transformers": "4.3.2",
+    "@ip-location-db/geo-whois-asn-country": "2.3.2026061719",
     "@smithy/node-http-handler": "^4.12.1",
     "better-sqlite3": "^12.10.0",
     "compression": "^1.8.1",

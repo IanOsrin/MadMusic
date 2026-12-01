@@ -24,8 +24,19 @@ import { SUBSCRIPTION_DAYS_MIN, SUBSCRIPTION_DAYS_MAX } from '../lib/constants.j
 import {
   isStripeReference, createOneOffCheckout, createSubscriptionCheckout,
   verifyCheckout, normaliseSession, constructStripeEvent, readInvoice, STRIPE_PLAN_MAD, stripeRefusal,
-  useStripeFor, stripeTooSmall, madMonthlyAmount
+  useStripeFor, stripeTooSmall, madMonthlyAmount, stripeUsdCents, paymentMode
 } from '../lib/stripe.js';
+import { visitorInAfrica, visitorCountry } from '../lib/geo.js';
+
+// Rand is for Africa (Ian, 2026-12-01: "can we limit paystack to africa ips" → "Africa, build it").
+// Only while customers have a choice (PAYMENT_GATEWAY=choice): then a visitor known to be outside
+// Africa is offered, and charged, the US-dollar price on Stripe. Paystack-only mode never turns
+// anyone away, and "don't know where they are" counts as allowed.
+function randWithheld(req) {
+  return paymentMode() === 'choice' && visitorInAfrica(req) === false;
+}
+const RAND_IS_FOR_AFRICA = 'Pay in Rand is for buyers in Africa. Please choose Pay in US Dollars or Euro.';
+const usdDisplay = (cents) => `$${(cents / 100).toFixed(2)}`;
 
 /** Where this site lives (APP_URL, else the request's own host — trust-proxy aware). */
 function appBase(req) {
@@ -87,25 +98,32 @@ function clampDays(rawDays, fallback = 7) {
 }
 
 router.get('/plans', (req, res) => {
+  // Outside Africa (choice mode) the passes are shown at their US-dollar price, and the pages hide
+  // "Pay in Rand" (randAllowed: false). The answer depends on the visitor, so it is never cached.
+  const dollars = randWithheld(req);
   const plans = Object.entries(PAYSTACK_PLANS).map(([key, plan]) => ({
     id: key,
     label: plan.label,
     days: plan.days,
-    display: plan.display,
-    amount: plan.amount
+    display: dollars && stripeUsdCents(key) ? usdDisplay(stripeUsdCents(key)) : plan.display,
+    amount: plan.amount,
+    ...(dollars && stripeUsdCents(key) ? { usdCents: stripeUsdCents(key) } : {})
   }));
-  res.json({ ok: true, plans });
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ ok: true, plans, randAllowed: !dollars });
 });
 
 // Subscription plan details (used by the UI to show the subscription option)
 router.get('/subscription-plan', (req, res) => {
+  const dollars = randWithheld(req) && stripeUsdCents(STRIPE_PLAN_MAD);
+  res.set('Cache-Control', 'private, no-store');
   res.json({
     ok: true,
     plan: {
       code:     PAYSTACK_SUBSCRIPTION_PLAN.code,
       label:    PAYSTACK_SUBSCRIPTION_PLAN.label,
       interval: PAYSTACK_SUBSCRIPTION_PLAN.interval,
-      display:  PAYSTACK_SUBSCRIPTION_PLAN.display
+      display:  dollars ? `${usdDisplay(dollars)}/Month` : PAYSTACK_SUBSCRIPTION_PLAN.display
     }
   });
 });
@@ -120,18 +138,24 @@ router.post('/initialize', async (req, res) => {
 
     const selectedPlan = PAYSTACK_PLANS[plan];
     if (!selectedPlan) {
-      return res.status(400).json({ ok: false, error: 'Invalid plan. Choose: 1-day, 7-day, or 30-day' });
+      return res.status(400).json({ ok: false, error: `Invalid plan. Choose: ${Object.keys(PAYSTACK_PLANS).join(', ')}` });
+    }
+    if (!useStripeFor(req.body.gateway) && randWithheld(req)) {
+      console.log(`[MASS] Rand checkout refused outside Africa (${visitorCountry(req)}): plan=${plan}`);
+      return res.status(403).json({ ok: false, error: RAND_IS_FOR_AFRICA, useStripe: true });
     }
 
-    // Stripe (PAYMENT_GATEWAY=stripe, or =choice and the customer pressed "Pay in Your Choice of
-    // Currency"): same plans, same prices, same return trip.
+    // Stripe (PAYMENT_GATEWAY=stripe, or =choice and the customer pressed "Pay in US Dollars or
+    // Euro"): the same plans and return trip, at the pass's US-dollar price (lib/stripe.js).
     if (useStripeFor(req.body.gateway)) {
-      const tooSmall = stripeTooSmall(selectedPlan.amount);
+      const usd = stripeUsdCents(plan);
+      const tooSmall = usd ? null : stripeTooSmall(selectedPlan.amount);
       if (tooSmall) return res.status(400).json({ ok: false, error: tooSmall });
       const isMobile = source === 'mobile';
       const out = await createOneOffCheckout({
         email: email.trim().toLowerCase(),
-        amountCents: selectedPlan.amount,
+        amountCents: usd || selectedPlan.amount,
+        currency: usd ? 'usd' : 'zar',
         name: `MAD — ${selectedPlan.label}`,
         metadata: { plan_id: plan, plan_label: selectedPlan.label, days: selectedPlan.days, source: isMobile ? 'mobile' : 'desktop' },
         successUrl: withStripeRef(`${appBase(req)}/api/payments/callback${isMobile ? '?source=mobile' : ''}`),
@@ -401,9 +425,13 @@ router.post('/subscribe', async (req, res) => {
     if (!isStrictEmail(email)) {
       return res.status(400).json({ ok: false, error: 'Valid email is required' });
     }
+    if (!useStripeFor(req.body.gateway) && randWithheld(req)) {
+      console.log(`[MASS] Rand subscription refused outside Africa (${visitorCountry(req)})`);
+      return res.status(403).json({ ok: false, error: RAND_IS_FOR_AFRICA, useStripe: true });
+    }
 
     if (useStripeFor(req.body.gateway)) {
-      const tooSmall = stripeTooSmall(madMonthlyAmount());
+      const tooSmall = stripeUsdCents(STRIPE_PLAN_MAD) ? null : stripeTooSmall(madMonthlyAmount());
       if (tooSmall) return res.status(400).json({ ok: false, error: tooSmall });
       const src = source === 'mobile' ? 'mobile' : 'desktop';
       const out = await createSubscriptionCheckout({
