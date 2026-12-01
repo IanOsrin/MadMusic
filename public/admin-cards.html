@@ -139,12 +139,12 @@
 
     <section>
       <h2>4. Event pass</h2>
-      <p class="hint">One QR code for an event. Everyone who scans it gets free listening for the hours you choose, until the last day or until the limit is reached. No card, no email.</p>
+      <p class="hint">One QR code for an event. Everyone who scans it gets free listening for the hours you choose, until the last day or until the limit is reached (0 = no limit). No card, no email. Each phone gets one pass per event.</p>
       <div class="row">
         <label>Event name <input id="evName" placeholder="e.g. braai-fest-dec" maxlength="30"></label>
         <label>Free for <select id="evHours"><option value="24">24 hours</option><option value="48" selected>48 hours</option><option value="72">72 hours</option><option value="168">7 days</option></select></label>
         <label>Last day to scan <input id="evUntil" type="date"></label>
-        <label>Limit <input id="evMax" type="number" min="1" max="5000" value="300" size="6"></label>
+        <label>Limit (0 = no limit) <input id="evMax" type="number" min="0" max="5000" value="0" size="6"></label>
         <button id="evMake" type="button">Make event QR</button>
       </div>
       <p class="msg" id="evMsg" hidden></p>
@@ -351,7 +351,7 @@
           var url = location.origin + d.path;
           draw('evQr', url, 'M');
           $('evUrl').textContent = url;
-          $('evGiven').textContent = d.given == null ? '' : 'Passes given so far: ' + d.given + ' of ' + d.m + '.';
+          $('evGiven').textContent = d.given == null ? '' : 'Passes given so far: ' + d.given + (d.m ? ' of ' + d.m : ' (no limit)') + '. Scanning ends after ' + d.u + '.';
           $('evOut').hidden = false;
           say($('evMsg'), '', '');
         }).catch(function (err) { say($('evMsg'), err.message, 'bad'); });

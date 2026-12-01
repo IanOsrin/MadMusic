@@ -200,6 +200,17 @@ describe('event passes', () => {
     expect(fm.rows).toHaveLength(2);
   });
 
+  it('a limit of 0 means no limit — only the last day ends it (Ian: "To unlimited users")', async () => {
+    const q = await link({ e: 'black-coffee-grand-parade', h: 72, m: 0 });
+    const all = await Promise.all(Array.from({ length: 12 }, () => request(app).post('/api/pass/claim').send(q)));
+    expect(all.every((r) => r.status === 200)).toBe(true);
+    expect(fm.rows).toHaveLength(12);
+    expect(fm.rows[0].fieldData).toMatchObject({ Token_Duration_Hours: String(72 * 3600), Notes: '[event black-coffee-grand-parade] 72-hour event pass' });
+    const ended = await link({ e: 'black-coffee-grand-parade', h: 72, m: 0, u: '2020-01-01' });
+    expect((await request(app).post('/api/pass/claim').send(ended)).status).toBe(410);
+    expect((await request(app).post('/api/cards/event-link').set(ADMIN).send({ e: 'x2', h: 48, u: nextWeek, m: -1 })).status).toBe(400);
+  });
+
   it('a crowd scanning at once cannot overshoot the limit', async () => {
     const q = await link({ m: 3 });
     const all = await Promise.all(Array.from({ length: 8 }, () => request(app).post('/api/pass/claim').send(q)));

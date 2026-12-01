@@ -91,7 +91,8 @@ passRouter.post('/claim', async (req, res) => {
   if (!check.ok) return res.status(check.status).json({ ok: false, error: check.error });
   const { e, h, m } = check.pass;
   try {
-    const out = await inTurn(e, async () => {
+    // No limit (m = 0): nothing to count, so no queue and no FileMaker read — just make the code.
+    const out = m === 0 ? { token: await mintEventPass(e, h) } : await inTurn(e, async () => {
       let c = counts.get(e);
       if (!c || Date.now() - c.at > COUNT_TTL_MS) {
         c = { n: await eventPassCount(e), at: Date.now() };
