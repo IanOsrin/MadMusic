@@ -6,8 +6,8 @@
 // server answers eligible:false until the listener has 100 different songs,
 // and the shelf, heading included, stays hidden until there are cards to show.
 
-import { escapeHtml } from './fields.js?v=60';
-import { openAlbumAsync } from './cards.js?v=60';
+import { escapeHtml } from './fields.js?v=61';
+import { openAlbumAsync } from './cards.js?v=61';
 
 export async function loadSuggestedForYou() {
   const header = document.getElementById('home-sfy-header');
