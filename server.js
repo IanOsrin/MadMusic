@@ -51,7 +51,7 @@ import { loadAccessTokens } from './lib/token-store.js';
 import { loadPlaylistByShareId } from './lib/playlist-store.js';
 import { eventLinkTarget, cleanCatalogue } from './lib/event-links.js';
 import { getTrackShareMeta, albumShareMetaFromItems, buildOgTags, inlineJson } from './lib/share-meta.js';
-import { payChoice } from './lib/stripe.js';
+import { payChoice, dollarsWithheld } from './lib/stripe.js';
 import { warmGeo } from './lib/geo.js';
 import { bumpTaster, readTasterStats } from './lib/taster-stats.js';
 import { resolveRequestOrigin } from './lib/http.js';
@@ -859,6 +859,11 @@ async function loadHtml(filename) {
   return stamped;
 }
 
+/** Africa pays in rand only: its visitors' page says there is no choice, so it draws the one rand button. */
+function payFlagFor(req, html) {
+  return dollarsWithheld(req) ? html.replace(/window\.__PAY_CHOICE=\{.*?\}\};/, 'window.__PAY_CHOICE=false;') : html;
+}
+
 function sendHtml(res, filename) {
   return loadHtml(filename)
     .then(html => {
@@ -871,7 +876,7 @@ function sendHtml(res, filename) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
-      res.send(html);
+      res.send(payFlagFor(res.req, html));
     })
     .catch(err => {
       console.error(`[MASS] sendHtml failed for ${filename}:`, err.message);
@@ -1131,7 +1136,7 @@ async function sendShareLanding(req, res, filename) {
 
   if (!ogBlock && !bootstrap) return false; // unknown id → plain app
 
-  let html = await loadHtml(filename);
+  let html = payFlagFor(res.req, await loadHtml(filename));
   const inject = [
     ogBlock,
     bootstrap ? `<script>window.__SHARE_TRACK=${inlineJson(bootstrap)};</script>` : '',

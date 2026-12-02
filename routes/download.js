@@ -24,7 +24,7 @@ import {
   AUDIO_FIELD_CANDIDATES
 } from '../lib/fm-fields.js';
 import { paystackRequest } from '../lib/paystack.js';
-import { isStripeReference, createOneOffCheckout, verifyCheckout, stripeRefusal, useStripeFor, stripeTooSmall } from '../lib/stripe.js';
+import { isStripeReference, createOneOffCheckout, verifyCheckout, stripeRefusal, useStripeFor, stripeTooSmall, dollarsWithheld, DOLLARS_ARE_FOR_ABROAD } from '../lib/stripe.js';
 import { isStrictEmail, fmExactMatch } from '../lib/validators.js';
 import { sendDownloadLinkEmail, sendBasketLinksEmail } from '../lib/email.js';
 import { requireAdminKey } from './admin.js';
@@ -179,6 +179,7 @@ router.post('/initiate', async (req, res) => {
 
     const metadata = { payment_type: 'download', trackId, trackRecordId, trackName, price };
     const viaStripe = useStripeFor(req.body.gateway);
+    if (viaStripe && dollarsWithheld(req)) return res.status(403).json({ ok: false, error: DOLLARS_ARE_FOR_ABROAD });
     const tooSmall = viaStripe && stripeTooSmall(amountCents);
     if (tooSmall) return res.status(400).json({ ok: false, error: tooSmall });
     const data = viaStripe
@@ -259,6 +260,7 @@ router.post('/basket/initiate', async (req, res) => {
       items: priced.map(i => ({ id: i.trackRecordId, n: i.name.slice(0, 80), a: (i.artist || '').slice(0, 60), p: i.price })),
     };
     const viaStripe = useStripeFor(req.body?.gateway);
+    if (viaStripe && dollarsWithheld(req)) return res.status(403).json({ ok: false, error: DOLLARS_ARE_FOR_ABROAD });
     const tooSmall = viaStripe && stripeTooSmall(Math.round(total * 100));
     if (tooSmall) return res.status(400).json({ ok: false, error: tooSmall });
     const data = viaStripe

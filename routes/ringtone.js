@@ -18,7 +18,7 @@
 import { Router } from 'express';
 import { fmCreateRecord, fmFindRecords } from '../fm-client.js';
 import { paystackRequest } from '../lib/paystack.js';
-import { isStripeReference, createOneOffCheckout, verifyCheckout, stripeRefusal, useStripeFor, stripeTooSmall } from '../lib/stripe.js';
+import { isStripeReference, createOneOffCheckout, verifyCheckout, stripeRefusal, useStripeFor, stripeTooSmall, dollarsWithheld, DOLLARS_ARE_FOR_ABROAD } from '../lib/stripe.js';
 import { isStrictEmail, fmExactMatch } from '../lib/validators.js';
 
 const router = Router();
@@ -107,6 +107,7 @@ router.post('/initiate', async (req, res) => {
     };
     let data;
     if (useStripeFor(req.body?.gateway)) {
+      if (dollarsWithheld(req)) return res.status(403).json({ ok: false, error: DOLLARS_ARE_FOR_ABROAD });
       // Stripe (PAYMENT_GATEWAY=stripe, or =choice and Stripe picked): same answer shape as Paystack's.
       const tooSmall = stripeTooSmall(RINGTONE_PRICE_CENTS);
       if (tooSmall) return res.status(400).json({ ok: false, error: tooSmall });

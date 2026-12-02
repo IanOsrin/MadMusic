@@ -25,7 +25,8 @@ import { SUBSCRIPTION_DAYS_MIN, SUBSCRIPTION_DAYS_MAX } from '../lib/constants.j
 import {
   isStripeReference, createOneOffCheckout, createSubscriptionCheckout,
   verifyCheckout, normaliseSession, constructStripeEvent, readInvoice, STRIPE_PLAN_MAD, stripeRefusal,
-  useStripeFor, stripeTooSmall, madMonthlyAmount, stripeUsdCents, paymentMode
+  useStripeFor, stripeTooSmall, madMonthlyAmount, stripeUsdCents, paymentMode,
+  dollarsWithheld, DOLLARS_ARE_FOR_ABROAD
 } from '../lib/stripe.js';
 import { visitorInAfrica, visitorCountry } from '../lib/geo.js';
 
@@ -150,7 +151,7 @@ router.get('/offer', async (req, res) => {
     res.json({
       ok: true, days: plan.days, percent: o.percent, ends: new Date(o.ends).toISOString(),
       rand: usd && (mode === 'stripe' || randWithheld(req)) ? null : { was: rand(plan.amount), now: rand(offerPrice(plan.amount, o.percent)) },
-      usd: mode === 'paystack' || !usd ? null : { was: usdDisplay(usd), now: usdDisplay(offerPrice(usd, o.percent)) },
+      usd: mode === 'paystack' || !usd || dollarsWithheld(req) ? null : { was: usdDisplay(usd), now: usdDisplay(offerPrice(usd, o.percent)) },
     });
   } catch (err) {
     console.error('[MASS] Offer check failed:', err?.message || err);
@@ -182,6 +183,9 @@ router.post('/initialize', async (req, res) => {
     }
     const amount = offerPrice(selectedPlan.amount, percentOff);
     const planId = percentOff ? `${plan}, ${percentOff}% off` : plan;   // shows in the code's Notes in FileMaker
+    if (useStripeFor(req.body.gateway) && dollarsWithheld(req)) {
+      return res.status(403).json({ ok: false, error: DOLLARS_ARE_FOR_ABROAD });
+    }
     if (!useStripeFor(req.body.gateway) && randWithheld(req)) {
       console.log(`[MASS] Rand checkout refused outside Africa (${visitorCountry(req)}): plan=${plan}`);
       return res.status(403).json({ ok: false, error: RAND_IS_FOR_AFRICA, useStripe: true });
@@ -453,6 +457,9 @@ router.post('/subscribe', async (req, res) => {
 
     if (!isStrictEmail(email)) {
       return res.status(400).json({ ok: false, error: 'Valid email is required' });
+    }
+    if (useStripeFor(req.body.gateway) && dollarsWithheld(req)) {
+      return res.status(403).json({ ok: false, error: DOLLARS_ARE_FOR_ABROAD });
     }
     if (!useStripeFor(req.body.gateway) && randWithheld(req)) {
       console.log(`[MASS] Rand subscription refused outside Africa (${visitorCountry(req)})`);
