@@ -116,12 +116,13 @@
     </section>
 
     <section>
-      <h2>3. Voucher cards (cash)</h2>
-      <p class="hint">Each card carries its own code and QR code. The buyer scans it, types their email and is signed in. The days start on the <b>first scan</b>, not when the card is printed. Collect the money for a batch before you hand it over. If cards go missing, switch the batch off: unused cards stop working, cards already scanned keep working.</p>
+      <h2>3. Voucher cards (cash or free)</h2>
+      <p class="hint">Each card carries its own code and QR code. The buyer scans it, types their email and is signed in. The days start on the <b>first scan</b>, not when the card is printed. Collect the money for a batch before you hand it over. If cards go missing, switch the batch off: unused cards stop working, cards already scanned keep working. Choose <b>Free</b> for cards that are given away (for example with a vinyl): plays on them are marked GIVEAWAY in the play records, so royalty reports can leave them out.</p>
       <div class="row">
         <label>Batch name <input id="batchName" placeholder="e.g. B1" maxlength="10" size="10"></label>
         <label>Each card gives <select id="batchDays"><option value="30">30 days</option><option value="7">7 days</option></select></label>
         <label>How many <input id="batchCount" type="number" min="1" max="200" value="10" size="5"></label>
+        <label>They are <select id="batchFree"><option value="">Sold for cash</option><option value="1">Given away (free)</option></select></label>
         <label style="flex:1">Note (who it’s for) <input id="batchNote" maxlength="80" placeholder="e.g. Thabo’s spaza, paid 1 Dec"></label>
         <button id="batchMake" type="button">Make cards</button>
       </div>
@@ -292,10 +293,11 @@
         batch: $('batchName').value.trim().toUpperCase(),
         days: Number($('batchDays').value),
         count: Number($('batchCount').value),
+        free: $('batchFree').value === '1',
         note: $('batchNote').value.trim()
       };
       if (!body.batch) return say($('batchMsg'), 'Give the batch a name, e.g. B1.', 'bad');
-      if (!confirm('Make ' + body.count + ' cards of ' + body.days + ' days in batch ' + body.batch + '?')) return;
+      if (!confirm('Make ' + body.count + (body.free ? ' FREE' : '') + ' cards of ' + body.days + ' days in batch ' + body.batch + '?')) return;
       var btn = $('batchMake');
       btn.disabled = true;
       say($('batchMsg'), 'Making ' + body.count + ' cards… (about a second per 4 cards)', '');
@@ -312,7 +314,7 @@
       return api('GET', '/api/cards/batches').then(function (d) {
         var tb = $('batchesTable').querySelector('tbody');
         tb.innerHTML = (d.batches || []).map(function (b) {
-          return '<tr><td><b>' + esc(b.batch) + '</b></td><td>' + esc((b.days || []).join(', ')) + '</td><td class="n">' + b.total +
+          return '<tr><td><b>' + esc(b.batch) + '</b>' + (b.free ? ' (free)' : '') + '</td><td>' + esc((b.days || []).join(', ')) + '</td><td class="n">' + b.total +
             '</td><td class="n">' + b.used + '</td><td class="n">' + b.unused + '</td><td class="n">' + b.off + '</td>' +
             '<td><button class="ghost" type="button" data-print="' + esc(b.batch) + '">Print</button> ' +
             (b.unused ? '<button class="danger" type="button" data-off="' + esc(b.batch) + '">Switch off unused</button>' : '') + '</td></tr>';

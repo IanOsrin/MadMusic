@@ -5,6 +5,7 @@ import { formatTimestampUTC, toCleanString, normalizeSeconds, parseFileMakerTime
 import { validateSessionId, isStrictEmail, fmExactMatch, validators } from '../lib/validators.js';
 import { getAccessTokensCacheData } from '../lib/token-store.js';
 import { isMixerOnly } from '../lib/mixer-plans.js';
+import { isGiveaway } from '../lib/giveaways.js';
 import { mixerPublicUrl } from '../lib/mixer-bridge.js';
 import { timingSafeEqualStr } from '../lib/crypto-utils.js';
 import { LRUCache } from 'lru-cache';
@@ -563,7 +564,7 @@ function tryEnrichToken(req) {
     const tokenData = getAccessTokensCacheData();
     const match = tokenData?.tokens?.find((t) => t.code?.trim().toUpperCase() === normalized);
     if (match) {
-      req.accessToken = { code: normalized, email: match.email ? normalizeEmail(match.email) : null };
+      req.accessToken = { code: normalized, email: match.email ? normalizeEmail(match.email) : null, type: match.type };
     }
   } catch { /* attribution is best-effort */ }
 }
@@ -583,8 +584,11 @@ function lookupTokenAttribution(code) {
   const layout = process.env.FM_TOKENS_LAYOUT || 'API_Access_Tokens';
   const p = fmFindRecords(layout, [{ Token_Code: fmExactMatch(code) }], { limit: 1 })
     .then((r) => {
+      // FileMaker refused or was busy (401 = it answered "no such code"): don't remember that as
+      // "no code" for an hour — a giveaway's plays would be saved as paid ones.
+      if (!r?.ok && String(r?.code) !== '401') return null;
       const f = r?.data?.[0]?.fieldData;
-      const found = f ? { code, email: normalizeEmail(f.Issued_To || f.Email || '') || null } : null;
+      const found = f ? { code, email: normalizeEmail(f.Issued_To || f.Email || '') || null, type: f.Token_Type } : null;
       tokenAttribution.set(code, found);
       return found;
     })
@@ -681,7 +685,10 @@ router.post('/stream-events', async (req, res) => {
     // declared, sanitized to the two known values; anything else counts as
     // FULL so royalty filtering (PlaybackMode ≠ PREVIEW) can only UNDER-count
     // previews, never real streams.
-    const playbackMode = String(req.body?.playbackMode || '').trim().toUpperCase() === 'PREVIEW' ? 'PREVIEW' : 'FULL';
+    const declaredMode = String(req.body?.playbackMode || '').trim().toUpperCase() === 'PREVIEW' ? 'PREVIEW' : 'FULL';
+    // A full play on a code that was given away (free card, event pass) is GIVEAWAY, decided here
+    // from the code itself: no royalties are paid on it (Ian, 2026-12-02; lib/giveaways.js).
+    const playbackMode = declaredMode === 'FULL' && isGiveaway(req.accessToken?.type) ? 'GIVEAWAY' : declaredMode;
 
     let normalizedTrackISRC = toCleanString(trackISRC);
     const normalizedPosition = normalizeSeconds(positionSec);
@@ -800,6 +807,14 @@ router.post('/stream-events', async (req, res) => {
           existingFields.TotalPlayedSec = cached; // pre-F8 numeric entry
         }
       }
+    }
+
+    // An event whose code could not be looked up must not wipe the code, email and GIVEAWAY mark
+    // an earlier event already put on this play.
+    if (!tokenCode && !ensureResult.created) {
+      delete baseFields.Token_Number;
+      delete baseFields.Email;
+      delete baseFields.PlaybackMode;
     }
 
     applyExistingFieldsToBase(baseFields, existingFields, normalizedType, timestamp, payloadDelta, normalizedDuration);
