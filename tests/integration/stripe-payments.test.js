@@ -354,6 +354,36 @@ describe('choice mode (Pay in Rand / Pay in Your Choice of Currency)', () => {
     }
   });
 
+  // Ian, 2026-12-02: "Africa must only offfer rands".
+  it('in Africa: no dollar button on any page, and a dollar checkout is refused', async () => {
+    for (const cc of ['ZA', 'NG']) {
+      const africa = { 'CF-IPCountry': cc };
+      for (const url of ['/', '/albums', '/mobile', '/ringtone', '/offer']) {
+        const page = await request(app).get(url).set(africa);
+        expect(page.text, url).toContain('window.__PAY_CHOICE=false;');
+        expect(page.text, url).not.toContain('window.__PAY_CHOICE={');
+      }
+      const pass = await request(app).post('/api/payments/initialize').set(africa).send({ email: 'fan@example.com', plan: '30-day', gateway: 'stripe' });
+      expect(pass.status).toBe(403);
+      expect(pass.body.error).toMatch(/rand/i);
+      const monthly = await request(app).post('/api/payments/subscribe').set(africa).send({ email: 'fan@example.com', gateway: 'stripe' });
+      expect(monthly.status).toBe(403);
+      const ringtone = await request(app).post('/api/ringtone/initiate').set(africa).send({ email: 'fan@example.com', src: 'https://mass-music-audio-files.s3.amazonaws.com/a.mp3', name: 'x', gateway: 'stripe' });
+      expect(ringtone.body.authorization_url || '').not.toMatch(/stripe/);
+    }
+    expect(fake.created).toHaveLength(0);
+    // Elsewhere, and when the country is unknown, the dollar button is still there; one visitor's
+    // page must never leak into the next one's (the HTML is cached in memory).
+    for (const headers of [{ 'CF-IPCountry': 'US' }, {}]) {
+      const page = await request(app).get('/mobile').set(headers);
+      expect(page.text).toContain('window.__PAY_CHOICE={"stripeMinCents"');
+    }
+    // Stripe-only mode turns nobody away.
+    process.env.PAYMENT_GATEWAY = 'stripe';
+    const only = await request(app).post('/api/payments/initialize').set({ 'CF-IPCountry': 'ZA' }).send({ email: 'fan@example.com', plan: '30-day' });
+    expect(only.body.authorization_url).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+  });
+
   it('Mad Mixer stays on Paystack in choice mode (its checkout lives on its own site)', () => {
     expect(stripeLib.activeGateway()).toBe('paystack');
     expect(stripeLib.paymentMode()).toBe('choice');
