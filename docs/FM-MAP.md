@@ -21,6 +21,7 @@ Generated 2026-06-03 from static analysis of both codebases. FM database: `MADSt
 **API_Access_Tokens** (auth path — hottest layout)
 - Read: `Token_Code` (find key, `==exact`), `Active`, `Token_Type`, `Expiration_Date`, `Issued_Date`, `Issued_To`/`Email`, `Notes`, `Audio_Lab_Enabled`, `Current_Session_ID`
 - Written: `Current_Session_ID`, `Session_Last_Activity`, `Session_Device_Info`, `Session_IP`, `First_Used`, `Expiration_Date` (calculated on first use), `Audio_Lab_Enabled` (unlock), token mint fields via token-store
+- One free code per email, any kind (`trial`, `event`, `giveaway`, `mixer-trial`): `lib/free-codes.js` finds on `Email` + `Token_Type`, and the deleted-account fingerprint in `Notes`, before a free code is given. Paid codes and sold `voucher` cards are not checked.
 - Timezone: `Expiration_Date` converted with `FM_TIMEZONE_OFFSET` (hours)
 
 **API_Album_Songs** (catalogue — read-heavy, candidate-field resolution via lib/fm-fields.js)

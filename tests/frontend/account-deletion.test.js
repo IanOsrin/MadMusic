@@ -22,6 +22,7 @@ const routeJs    = readFileSync(join(root, 'routes/account.js'), 'utf8');
 const engineJs   = readFileSync(join(root, 'lib/account-delete.js'), 'utf8');
 const serverJs   = readFileSync(join(root, 'server.js'), 'utf8');
 const paymentsJs = readFileSync(join(root, 'routes/payments.js'), 'utf8');
+const freeCodesJs = readFileSync(new URL('../../lib/free-codes.js', import.meta.url), 'utf8');
 
 describe('in-app account deletion (Apple 5.1.1(v))', () => {
   it('the profile tab has a delete-account control', () => {
@@ -88,11 +89,12 @@ describe('account deletion server contract', () => {
   });
 
   it('deleting an account cannot mint a second free trial', () => {
-    expect(paymentsJs).toMatch(/wasAccountDeleted/);
     const trial     = paymentsJs.slice(paymentsJs.indexOf("router.post('/trial'"));
-    const checkIdx  = trial.indexOf('wasAccountDeleted');
+    const checkIdx  = trial.indexOf('oneFreeCode(');
     const createIdx = trial.indexOf('createAccessToken');
     expect(checkIdx).toBeGreaterThan(-1);
     expect(checkIdx, 'the check must precede token creation').toBeLessThan(createIdx);
+    // …and that check asks whether the mailbox deleted an account (also pinned by behaviour in qr-cards.test.js).
+    expect(freeCodesJs).toMatch(/wasAccountDeleted\(email\)/);
   });
 });

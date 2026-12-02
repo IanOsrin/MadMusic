@@ -44,7 +44,8 @@ import { fmFindRecords, fmUpdateRecord } from '../fm-client.js';
 import { createSwrCache } from '../lib/swr-cache.js';
 import { buildMixableMap } from '../lib/mixer-match.js';
 import { isMixerPlan, MIXER_TRIAL_TYPE, MIXER_TRIAL_SPLITS, MIXER_TRIAL_DAYS } from '../lib/mixer-plans.js';
-import { createAccessToken, findTrialTokenByEmail, findTrialTokenInFM, revokeToken, loadAccessTokens, saveAccessTokens } from '../lib/token-store.js';
+import { oneFreeCode } from '../lib/free-codes.js';
+import { createAccessToken, revokeToken, loadAccessTokens, saveAccessTokens } from '../lib/token-store.js';
 import { sendMixerTrialEmail, emailTransporter } from '../lib/email.js';
 import { isStrictEmail, fmExactMatch } from '../lib/validators.js';
 import { timingSafeEqualStr } from '../lib/crypto-utils.js';
@@ -457,11 +458,9 @@ router.post('/trial', async (req, res) => {
   if (!isStrictEmail(email)) return res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
   if (!emailTransporter) return res.status(503).json({ ok: false, error: 'Free splits are unavailable right now. Please try again later.' });
   try {
-    const already = (await findTrialTokenByEmail(email, MIXER_TRIAL_TYPE)) ||
-      (await findTrialTokenInFM(email, MIXER_TRIAL_TYPE).catch((err) => { console.warn('[mixer] trial FM dedupe failed:', err.message); return null; }));
-    if (already) return res.status(409).json({ ok: false, error: 'This email has already had its free split. Sign in with your code, or subscribe.' });
-
-    const token = await createAccessToken(MIXER_TRIAL_DAYS, 'Mad Mixer free split (1 split, unlocks when the email is confirmed)', email, MIXER_TRIAL_TYPE);
+    // One free code per email, of any kind: an email that had a MAD trial or pass gets no free split.
+    const token = await oneFreeCode(email, () => createAccessToken(MIXER_TRIAL_DAYS, 'Mad Mixer free split (1 split, unlocks when the email is confirmed)', email, MIXER_TRIAL_TYPE), { allowIfFmDown: true });
+    if (!token) return res.status(409).json({ ok: false, error: 'This email has already had its free access. Sign in with your code, or subscribe.' });
     const confirmUrl = `${APP_BASE_URL()}/api/mixer/trial/confirm?t=${encodeURIComponent(token.code)}&s=${trialSig(token.code)}`;
     try {
       await sendMixerTrialEmail(email, token.code, confirmUrl);

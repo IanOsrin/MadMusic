@@ -9,13 +9,13 @@ import { handleDownloadWebhook } from './download.js';
 import {
   createAccessToken,
   createSubscriptionToken,
-  findTrialTokenByEmail, findTrialTokenInFM, revokeToken,
+  revokeToken,
   confirmTrialToken, TRIAL_UNCONFIRMED_DAYS
 } from '../lib/token-store.js';
 import { timingSafeEqualStr } from '../lib/crypto-utils.js';
 import { trialConfirmSig, trialConfirmUrl } from '../lib/trial-links.js';
 import { readEvent, isSubscriptionCharge, findSubscriptionRecord, linkSubscription, extendSubscription, noteCancelled } from '../lib/subscriptions.js';
-import { wasAccountDeleted } from '../lib/account-delete.js';
+import { oneFreeCode } from '../lib/free-codes.js';
 import { pendingPaymentsCache, processedWebhookEventsCache } from '../cache.js';
 import { isStrictEmail } from '../lib/validators.js';
 import { bumpTaster, cleanCampaign } from '../lib/taster-stats.js';
@@ -257,32 +257,15 @@ router.post('/trial', async (req, res) => {
       return res.status(503).json({ ok: false, error: 'Trial signup is temporarily unavailable. Please try again later.' });
     }
 
-    const existing = await findTrialTokenByEmail(normalisedEmail);
-    if (existing) {
-      console.log(`[MASS] Trial blocked (JSON) — already issued to ${normalisedEmail}`);
-      return res.status(409).json({ ok: false, error: 'A free trial has already been used for this email address.' });
+    // One free code per email, of any kind (lib/free-codes.js). Deleted accounts count too, so
+    // "delete account, sign up again" isn't an unlimited trial generator. FM outage: JSON-only
+    // check rather than blocking signups.
+    const token = await oneFreeCode(normalisedEmail, () => createAccessToken(TRIAL_UNCONFIRMED_DAYS,
+      `${TRIAL_DAYS}-day free trial (1 day until the email is confirmed)`, normalisedEmail, 'trial'), { allowIfFmDown: true });
+    if (!token) {
+      console.log(`[MASS] Trial blocked — ${normalisedEmail} has already had a free code`);
+      return res.status(409).json({ ok: false, error: 'This email has already had its free access. Each email gets it once.' });
     }
-
-    try {
-      const inFM = await findTrialTokenInFM(normalisedEmail);
-      if (inFM) {
-        console.log(`[MASS] Trial blocked (FM) — already issued to ${normalisedEmail}`);
-        return res.status(409).json({ ok: false, error: 'A free trial has already been used for this email address.' });
-      }
-      // Deleting an account scrubs the email off the token row, so the check
-      // above can no longer see it — without this, "delete account, sign up
-      // again" would be an unlimited trial generator. The row keeps a one-way
-      // fingerprint of the mailbox for exactly this purpose.
-      if (await wasAccountDeleted(normalisedEmail)) {
-        console.log('[MASS] Trial blocked (deleted account fingerprint)');
-        return res.status(409).json({ ok: false, error: 'A free trial has already been used for this email address.' });
-      }
-    } catch (err) {
-      // FM outage: degrade to the JSON-only check rather than blocking signups.
-      console.error('[MASS] FM trial-dedupe lookup failed — JSON-only check in effect:', err?.message || err);
-    }
-
-    const token = await createAccessToken(TRIAL_UNCONFIRMED_DAYS, `${TRIAL_DAYS}-day free trial (1 day until the email is confirmed)`, normalisedEmail, 'trial');
 
     try {
       // Prices for the "keep listening" section — from the same source the checkout uses.
