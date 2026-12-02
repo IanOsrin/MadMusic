@@ -43,6 +43,13 @@ vi.mock('../../fm-client.js', async (importOriginal) => {
   };
 });
 
+vi.mock('../../lib/email.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  emailTransporter: { mocked: true },
+  sendTrialEmail: vi.fn(async () => {}),
+  sendMixerTrialEmail: vi.fn(async () => {}),
+}));
+
 const paystackCalls = [];
 vi.mock('../../lib/paystack.js', async (importOriginal) => {
   const mod = await importOriginal();
@@ -59,7 +66,9 @@ vi.mock('../../lib/paystack.js', async (importOriginal) => {
 let app;
 const ADMIN = { 'X-Admin-Key': 'test-admin-secret' };
 // Every claim carries an email (Ian, 2026-12-01: "They should all require an email").
-const claim = (q, email = 'fan@example.com') => request(app).post('/api/pass/claim').send({ ...q, email });
+// One free code per email: each claim is a new person unless the test names one.
+let person = 0;
+const claim = (q, email = `fan${++person}@example.com`) => request(app).post('/api/pass/claim').send({ ...q, email });
 const startCard = (code, email) => request(app).post('/api/card/redeem').send({ code, email });
 
 beforeAll(async () => {
@@ -291,7 +300,7 @@ describe('event passes', () => {
     const a = await claim(q);
     expect(a.status).toBe(200);
     expect(a.body.token).toMatch(/^MASS-/);
-    expect(fm.rows[0].fieldData).toMatchObject({ Token_Type: 'event', Token_Duration_Hours: String(48 * 3600), Notes: '[event braai-fest] 48-hour event pass', Email: 'fan@example.com' });
+    expect(fm.rows[0].fieldData).toMatchObject({ Token_Type: 'event', Token_Duration_Hours: String(48 * 3600), Notes: '[event braai-fest] 48-hour event pass', Email: expect.stringMatching(/^fan\d+@example\.com$/) });
     expect((await claim(q)).status).toBe(200);
     const full = await claim(q);
     expect(full.status).toBe(410);
@@ -327,30 +336,64 @@ describe('event passes', () => {
     expect((await request(app).post('/api/cards/event-link').set(ADMIN).send({ e: 'x3', h: 721, u: nextWeek, m: 0 })).status).toBe(400);
   });
 
-  it('a 30-day pass is one per email (Ian: "Yes, one per email"), also when the limit is on; shorter passes are not', async () => {
+  // Ian (2026-12-02): "can we also ensure an email can only get 1 free token of any kind".
+  it('an email gets one pass, whatever its length or event, and the first code is never shown again', async () => {
     const vault = await link({ e: 'the-vault', h: 720, m: 0 });
     const first = await claim(vault, 'Fan@Example.com');
     expect(first.status).toBe(200);
     const again = await claim(vault, 'fan@example.com');
     expect(again.status).toBe(409);
     expect(JSON.stringify(again.body)).not.toContain(first.body.token);   // an unverified email must not open someone's code
+    expect((await claim(await link({ e: 'gig', h: 48, m: 0 }), 'fan@example.com')).status).toBe(409);
+    fm.rows[0].fieldData.Active = 0;                                       // ended or switched off still counts
+    expect((await claim(vault, 'fan@example.com')).status).toBe(409);
     const rush = await Promise.all(Array.from({ length: 5 }, () => claim(vault, 'rush@example.com')));
     expect(rush.filter((r) => r.status === 200)).toHaveLength(1);
     expect(fm.rows).toHaveLength(2);
-    const other = await link({ e: 'the-vault-cape', h: 720, m: 2 });      // another shop is its own pass
-    expect((await claim(other, 'fan@example.com')).status).toBe(200);
-    expect((await claim(other, 'fan@example.com')).status).toBe(409);
-    expect((await claim(other, 'rush@example.com')).status).toBe(200);
-    expect((await claim(other, 'third@example.com')).status).toBe(410);
-    const gig = await link({ e: 'gig', h: 168, m: 0 });
-    expect((await claim(gig, 'fan@example.com')).status).toBe(200);
-    expect((await claim(gig, 'fan@example.com')).status).toBe(200);
+    const other = await link({ e: 'the-vault-cape', h: 720, m: 1 });
+    expect((await claim(other, 'rush@example.com')).status).toBe(409);     // refused: uses up no place
+    expect((await claim(other, 'third@example.com')).status).toBe(200);
+    expect((await claim(other, 'fourth@example.com')).status).toBe(410);
+  });
+
+  it('a trial, a free split, a free card or a deleted account blocks a pass; a sold card or a paid plan does not', async () => {
+    const q = await link({ m: 0 });
+    const { emailFingerprint } = await import('../../lib/account-delete.js');
+    const row = (f) => fm.rows.push({ recordId: `x${fm.rows.length}`, fieldData: f });
+    for (const type of ['trial', 'mixer-trial', 'giveaway']) {
+      row({ Token_Code: `T-${type}`, Token_Type: type, Active: 1, Email: `${type}@gmail.com` });
+      expect((await claim(q, `${type}@gmail.com`)).status, type).toBe(409);
+    }
+    expect((await claim(q, 'tri.al+2@gmail.com')).status).toBe(409);       // the same mailbox, spelled differently
+    row({ Token_Type: 'trial', Active: 0, Email: '', Notes: `account-deleted 2026-12-01 h:${emailFingerprint('gone@example.com')}` });
+    expect((await claim(q, 'gone@example.com')).status).toBe(409);
+    row({ Token_Type: 'trial', Active: 0, Email: 'retry@example.com' });   // email failed, or switched off by hand
+    expect((await claim(q, 'retry@example.com')).status).toBe(200);
+    for (const type of ['voucher', 'valid']) {
+      row({ Token_Type: type, Active: 1, Email: `${type}@example.com` });
+      expect((await claim(q, `${type}@example.com`)).status, type).toBe(200);
+    }
+  });
+
+  it('a pass blocks a trial, a free split and a free card; a sold card still starts', async () => {
+    expect((await claim(await link({ m: 0 }), 'fan@example.com')).status).toBe(200);
+    const trial = await request(app).post('/api/payments/trial').send({ email: 'fan@example.com' });
+    expect(trial.status).toBe(409);
+    const { startTrial } = await import('../../lib/mixer-trial.js');
+    expect(await startTrial({ email: 'fan@example.com', links: () => ({}) })).toMatchObject({ ok: false, status: 409 });
+    const make = async (body) => (await request(app).post('/api/cards/batches').set(ADMIN).send({ days: 30, count: 1, ...body })).body.cards[0];
+    const free = await make({ batch: 'F1', free: true });
+    expect((await startCard(free.code, 'fan@example.com')).status).toBe(409);
+    expect(fm.rows.find((r) => r.fieldData.Token_Code === free.code).fieldData.Email).toBeUndefined();
+    expect((await startCard(free.code, 'new@example.com')).status).toBe(200);
+    expect((await startCard(free.code, 'new@example.com')).status).toBe(200);   // its own card opens again
+    expect((await startCard((await make({ batch: 'S1' })).code, 'fan@example.com')).status).toBe(200);
   });
 
   it('a FileMaker that cannot answer gives no second pass', async () => {
     const vault = await link({ e: 'the-vault', h: 720, m: 0 });
-    const { fmFindAll } = await import('../../fm-client.js');
-    fmFindAll.mockResolvedValueOnce({ ok: false, code: '812', data: [] });
+    const { fmFindRecords } = await import('../../fm-client.js');
+    fmFindRecords.mockResolvedValueOnce({ ok: false, code: '812', data: [] });
     expect((await claim(vault, 'fan@example.com')).status).toBe(502);
     expect(fm.rows).toHaveLength(0);
   });

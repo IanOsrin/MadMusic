@@ -265,8 +265,8 @@ export async function startTrial() {
           alert(`We've emailed your trial token to ${email.trim()}.\n\nCheck your inbox (and spam), then enter the token to start listening.`);
           setAccessToken();
         } else if (response.status === 409) {
-          // This email already had a trial — they may simply need their code again.
-          showToast('This email has already had a free trial. Enter your code, or buy access.', 'error');
+          // This email already had a free code — they may simply need their code again.
+          showToast('This email has already had its free access. Enter your code, or buy access.', 'error');
           setTimeout(() => setAccessToken(), 600);
         } else {
           showToast(data.error || 'Could not start the trial. Please try again.', 'error');

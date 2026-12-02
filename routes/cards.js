@@ -10,9 +10,10 @@
  */
 import { Router } from 'express';
 import { requireAdminKey } from './admin.js';
-import { makeBatch, batchCards, summarise, listBatches, switchOffBatch, eventPassCount, emailHasPass, mintEventPass, redeemCard } from '../lib/voucher-cards.js';
+import { makeBatch, batchCards, summarise, listBatches, switchOffBatch, eventPassCount, mintEventPass, redeemCard } from '../lib/voucher-cards.js';
 import { isStrictEmail } from '../lib/validators.js';
-import { signPass, checkPassLink, cleanEventId, ONE_PER_EMAIL_OVER_HOURS } from '../lib/event-passes.js';
+import { signPass, checkPassLink, cleanEventId } from '../lib/event-passes.js';
+import { oneFreeCode, inTurn } from '../lib/free-codes.js';
 import { APP_BASE_URL } from '../lib/trial-links.js';
 
 export const cardsAdminRouter = Router();
@@ -76,16 +77,7 @@ export const passRouter = Router();
 // count is read from FileMaker once (then every 10 minutes) and kept here, so a crowd scanning
 // together can't overshoot the limit and each scan isn't a full FileMaker search.
 const counts = new Map();   // event → { n, at }
-const queues = new Map();   // event → tail promise
 const COUNT_TTL_MS = 10 * 60 * 1000;
-
-function inTurn(event, fn) {
-  const run = (queues.get(event) || Promise.resolve()).then(fn);
-  const tail = run.catch(() => {});
-  queues.set(event, tail);
-  tail.then(() => { if (queues.get(event) === tail) queues.delete(event); });
-  return run;
-}
 
 passRouter.post('/claim', async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -93,11 +85,11 @@ passRouter.post('/claim', async (req, res) => {
   if (!check.ok) return res.status(check.status).json({ ok: false, error: check.error });
   const { e, h, m } = check.pass;
   // Every pass carries an email (Ian, 2026-12-01). Any well-formed address for now — no check that
-  // it is real. A pass longer than a week is one per email (The Vault); shorter ones have no such rule.
+  // it is real. One free code per email, of any kind and length (Ian, 2026-12-02; lib/free-codes.js).
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (!isStrictEmail(email)) return res.status(400).json({ ok: false, error: 'Please type your email address.' });
   try {
-    // No limit (m = 0): nothing to count, so no queue and no FileMaker read — just make the code.
+    // No limit (m = 0): nothing to count, so claims don't queue for the event.
     const give = () => m === 0 ? mintEventPass(e, h, email).then((token) => ({ token })) : inTurn(e, async () => {
       let c = counts.get(e);
       if (!c || Date.now() - c.at > COUNT_TTL_MS) {
@@ -109,11 +101,8 @@ passRouter.post('/claim', async (req, res) => {
       c.n += 1;
       return { token };
     });
-    // Same email twice at once takes turns too. The first code is never handed back: the email is
-    // not verified, so that would give a stranger who types it the owner's account.
-    const out = h <= ONE_PER_EMAIL_OVER_HOURS ? await give()
-      : await inTurn(`${e}|${email}`, async () => (await emailHasPass(e, email)) ? { again: true } : give());
-    if (out.again) return res.status(409).json({ ok: false, error: 'This email has already had its free pass.' });
+    const out = await oneFreeCode(email, give);
+    if (!out) return res.status(409).json({ ok: false, error: 'This email has already had its free access. Each email gets it once.' });
     if (out.full) return res.status(410).json({ ok: false, error: 'All the free passes for this event have been claimed.' });
     console.log(`[cards] Event pass for ${e}: ${out.token} (${h} h)`);
     res.json({ ok: true, token: out.token, hours: h });
@@ -143,4 +132,4 @@ cardRouter.post('/redeem', async (req, res) => {
   }
 });
 
-export function _resetPassCountsForTests() { counts.clear(); queues.clear(); }
+export function _resetPassCountsForTests() { counts.clear(); }
