@@ -43,11 +43,13 @@ vi.mock('../../fm-client.js', async (importOriginal) => {
   };
 });
 
+const sendFreeCode = vi.fn(async () => {});
 vi.mock('../../lib/email.js', async (importOriginal) => ({
   ...(await importOriginal()),
   emailTransporter: { mocked: true },
   sendTrialEmail: vi.fn(async () => {}),
   sendMixerTrialEmail: vi.fn(async () => {}),
+  sendFreeCodeEmail: (...args) => sendFreeCode(...args),
 }));
 
 const paystackCalls = [];
@@ -76,7 +78,7 @@ beforeAll(async () => {
   ({ app } = await import('../../server.js'));
 });
 
-beforeEach(() => { fm.rows = []; fm.nextId = 1; fm.failAfter = null; paystackCalls.length = 0; });
+beforeEach(() => { fm.rows = []; fm.nextId = 1; fm.failAfter = null; paystackCalls.length = 0; sendFreeCode.mockClear(); });
 
 describe('/go — the poster QR page', () => {
   it('serves the page without a token', async () => {
@@ -390,6 +392,43 @@ describe('event passes', () => {
     expect((await startCard(free.code, 'new@example.com')).status).toBe(200);
     expect((await startCard(free.code, 'new@example.com')).status).toBe(200);   // its own card opens again
     expect((await startCard((await make({ batch: 'S1' })).code, 'fan@example.com')).status).toBe(200);
+  });
+
+  // Ian (2026-12-02): "I used a token and never got an email" → "Yes, email the code".
+  it('emails the code of a new pass or free card, once; not for a sold card, a refusal or a re-opened card', async () => {
+    const q = await link({ m: 0 });
+    const a = await claim(q, 'one@example.com');
+    expect(a.body.emailed).toBe(true);
+    expect((await claim(q, 'one@example.com')).status).toBe(409);
+    const make = async (body) => (await request(app).post('/api/cards/batches').set(ADMIN).send({ days: 30, count: 1, ...body })).body.cards[0];
+    const free = await make({ batch: 'M1', free: true });
+    expect((await startCard(free.code, 'two@example.com')).body.emailed).toBe(true);
+    expect((await startCard(free.code, 'two@example.com')).body.emailed).toBe(false);
+    expect((await startCard((await make({ batch: 'M2' })).code, 'three@example.com')).body.emailed).toBe(false);
+    await vi.waitFor(() => expect(sendFreeCode).toHaveBeenCalledTimes(2));
+    expect(sendFreeCode.mock.calls).toEqual([
+      ['one@example.com', { tokenCode: a.body.token, hours: 48 }],
+      ['two@example.com', { tokenCode: free.code, hours: 720 }],
+    ]);
+  });
+
+  it('an email that fails does not stop the pass, nor the next email', async () => {
+    sendFreeCode.mockRejectedValueOnce(new Error('smtp down'));
+    const q = await link({ m: 0 });
+    expect((await claim(q, 'one@example.com')).status).toBe(200);
+    expect((await claim(q, 'two@example.com')).status).toBe(200);
+    await vi.waitFor(() => expect(sendFreeCode).toHaveBeenCalledTimes(2));
+  });
+
+  it('the email carries the code, a sign-in link and the right length', async () => {
+    const { freeCodeContent } = await import('../../lib/email.js');
+    for (const [hours, span] of [[720, '30 days'], [24, '1 day'], [1, '1 hour'], [36, '36 hours']]) {
+      const { subject, html } = freeCodeContent({ tokenCode: 'MASS-AAA-BBB', hours });
+      expect(subject).toBe(`Your MAD access code: ${span} free`);
+      expect(html).toContain('MASS-AAA-BBB');
+      expect(html).toContain('/access?token=MASS-AAA-BBB');
+      expect(html).toContain(`free ${span} of MAD`);
+    }
   });
 
   it('a FileMaker that cannot answer gives no second pass', async () => {
