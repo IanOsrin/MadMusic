@@ -13,6 +13,7 @@ import { requireAdminKey } from './admin.js';
 import { makeBatch, batchCards, summarise, listBatches, switchOffBatch, eventPassCount, mintEventPass, redeemCard } from '../lib/voucher-cards.js';
 import { isStrictEmail } from '../lib/validators.js';
 import { signPass, checkPassLink, cleanEventId } from '../lib/event-passes.js';
+import { emailTransporter, sendFreeCodeEmail } from '../lib/email.js';
 import { oneFreeCode, inTurn } from '../lib/free-codes.js';
 import { APP_BASE_URL } from '../lib/trial-links.js';
 
@@ -79,6 +80,16 @@ export const passRouter = Router();
 const counts = new Map();   // event → { n, at }
 const COUNT_TTL_MS = 10 * 60 * 1000;
 
+// Send someone their own copy of a free code (Ian, 2026-12-02). Never waited for: they are already
+// signed in, so a slow or failed email must not stop them. One at a time, so a crowd scanning
+// together doesn't open hundreds of mail connections. Returns whether an email is on its way.
+function emailFreeCode(email, tokenCode, hours) {
+  if (!emailTransporter) return false;
+  inTurn('free-code-email', () => sendFreeCodeEmail(email, { tokenCode, hours }))
+    .catch((err) => console.error(`[cards] Free code email to ${email} failed:`, err?.message || err));
+  return true;
+}
+
 passRouter.post('/claim', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const check = checkPassLink(req.body || {});
@@ -105,7 +116,7 @@ passRouter.post('/claim', async (req, res) => {
     if (!out) return res.status(409).json({ ok: false, error: 'This email has already had its free access. Each email gets it once.' });
     if (out.full) return res.status(410).json({ ok: false, error: 'All the free passes for this event have been claimed.' });
     console.log(`[cards] Event pass for ${e}: ${out.token} (${h} h)`);
-    res.json({ ok: true, token: out.token, hours: h });
+    res.json({ ok: true, token: out.token, hours: h, emailed: emailFreeCode(email, out.token, h) });
   } catch (err) {
     console.error(`[cards] Event pass for ${e} failed:`, err?.message || err);
     res.status(502).json({ ok: false, error: 'We could not make your pass just now. Please try again in a minute.' });
@@ -125,7 +136,8 @@ cardRouter.post('/redeem', async (req, res) => {
     const out = await inTurn(`card:${code}`, () => redeemCard(code, email));
     if (!out.ok) return res.status(out.status).json({ ok: false, error: out.error });
     console.log(`[cards] Card ${out.code} started (${out.days} days)`);
-    res.json({ ok: true, token: out.code, days: out.days });
+    const emailed = out.justStartedFree && out.days > 0 && emailFreeCode(email, out.code, out.days * 24);
+    res.json({ ok: true, token: out.code, days: out.days, emailed });
   } catch (err) {
     console.error('[cards] Card start failed:', err?.message || err);
     res.status(502).json({ ok: false, error: 'We could not start your card just now. Please try again in a minute.' });

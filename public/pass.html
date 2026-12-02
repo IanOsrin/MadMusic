@@ -52,7 +52,7 @@
     <a class="btn primary" id="listenBtn" href="/" hidden>Start listening</a>
     <p class="msg" id="msg" role="status" hidden></p>
     <p class="fine" id="haveCode" hidden>This phone already has a MAD code. <a href="#" id="useAnyway">Use the free pass instead</a></p>
-    <p class="fine">No card needed, just your email. When the pass ends you can <a href="/go?src=event">subscribe or start a free trial</a>.</p>
+    <p class="fine">No card needed, just your email. When the pass ends you can <a href="/go?src=event">subscribe</a>. One free pass per email.</p>
   </main>
 
   <script>
@@ -80,7 +80,7 @@
 
     var KEY = 'mad_pass_' + link.e;
     var get = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
-    var signIn = function (code) {
+    var signIn = function (code, emailed) {
       try {
         localStorage.setItem('mass_access_token', String(code).trim().toUpperCase());
         localStorage.removeItem('mass_access_token_info');
@@ -90,7 +90,7 @@
       $('emailBox').hidden = true;
       $('haveCode').hidden = true;
       $('listenBtn').hidden = false;
-      say('You’re in for ' + span + '. Enjoy the music!', 'good');
+      say('You’re in for ' + span + '. Enjoy the music!' + (emailed ? ' We’re emailing you your code too.' : ''), 'good');
     };
 
     var current = get('mass_access_token');
@@ -127,7 +127,7 @@
         .then(function (data) {
           if (data && data.ok && data.token) {
             try { window.umami && window.umami.track('event-pass', { event: link.e }); } catch (e) {}
-            signIn(data.token);
+            signIn(data.token, data.emailed);
             return;
           }
           say((data && data.error) || 'Something went wrong. Please try again.', 'bad');

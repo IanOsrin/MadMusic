@@ -90,7 +90,7 @@
             $('cardForm').hidden = true;
             $('fine').hidden = true;
             $('listenBtn').hidden = false;
-            say('You’re in' + (data.days ? ' for ' + data.days + ' days' : '') + '. Enjoy the music!', 'good');
+            say('You’re in' + (data.days ? ' for ' + data.days + ' days' : '') + '. Enjoy the music!' + (data.emailed ? ' We’re emailing you your code too.' : ''), 'good');
             return;
           }
           say((data && data.error) || 'Something went wrong. Please try again.', 'bad');
