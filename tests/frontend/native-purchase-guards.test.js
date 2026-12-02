@@ -72,4 +72,18 @@ describe('native app purchase guards', () => {
     expect(sub).toMatch(/\bhidden\b/)
     expect(go).toMatch(/if \(!native\) \$\('subBtn'\)\.hidden = false/)
   })
+
+  // The renewal offer (/offer, 2026-12-02): nothing to buy, and no prices fetched, inside the shell.
+  it('withholds the renewal offer (/offer) inside the native shell', () => {
+    const offer = readFileSync(join(process.cwd(), 'public/offer.html'), 'utf8')
+    expect(offer).toMatch(/Capacitor\.isNativePlatform\(\)/)
+    expect(offer).toMatch(/html\.native-app \.web-only\s*\{\s*display:\s*none\s*!important/)
+    for (const id of ['randBtn', 'usdBtn', 'plans']) {
+      const tag = offer.match(new RegExp(`<[a-z]+ [^>]*id="${id}"[^>]*>`))[0]
+      expect(tag).toMatch(/class="[^"]*web-only/)
+      expect(tag).toMatch(/\bhidden\b/)
+    }
+    expect(offer.indexOf('if (native)')).toBeGreaterThan(0)
+    expect(offer.indexOf('if (native)')).toBeLessThan(offer.indexOf('/api/payments/offer'))
+  })
 })
