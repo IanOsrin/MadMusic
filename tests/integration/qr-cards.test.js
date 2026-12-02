@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -471,6 +471,43 @@ describe('event passes', () => {
       expect((await claim(q)).status).toBe(410);
     } finally { delete process.env.EVENT_PASSES_OFF; }
     expect(fm.rows).toHaveLength(0);
+  });
+
+  // Ian (2026-12-02): the QR goes to the printers before the album exists — only /e/<event> is printed.
+  describe('the printed address /e/<event>', () => {
+    const scan = (name) => request(app).get(`/e/${name}`);
+    const set = (v) => { process.env.EVENT_LINKS = v; };
+    afterEach(() => { delete process.env.EVENT_LINKS; });
+    const params = (res) => Object.fromEntries(new URLSearchParams(res.headers.location.split('?')[1]));
+
+    it('sends a scan to a working pass with the rules of the moment, then the album once it is set', async () => {
+      set(`other: hours=24, until=${nextWeek}; black-coffee: hours=72, until=${nextWeek}, limit=0`);
+      const before = await scan('Black-Coffee');
+      expect(before.status).toBe(302);
+      expect(before.headers.location).toMatch(/^\/pass\?/);
+      expect(before.headers['cache-control']).toBe('no-store');
+      expect(params(before)).toMatchObject({ e: 'black-coffee', h: '72', u: nextWeek, m: '0' });
+      expect(params(before).c).toBeUndefined();
+      expect((await claim(params(before))).status).toBe(200);
+      set(`black-coffee: hours=48, until=${nextWeek}, limit=0, album=CDGMP 123`);   // changed after printing
+      const after = params(await scan('black-coffee'));
+      expect(after).toMatchObject({ h: '48', c: 'CDGMP 123' });
+      expect((await claim(after)).body.hours).toBe(48);
+    });
+
+    it('is never an error: not set up, badly set up or a strange name gets the poster page', async () => {
+      expect((await scan('black-coffee')).headers.location).toBe('/go?src=event-black-coffee');
+      set('black-coffee: hours=lots, until=soon');
+      expect((await scan('black-coffee')).headers.location).toBe('/go?src=event-black-coffee');
+      expect((await scan('%3Cscript%3E')).headers.location).toBe('/go?src=event-script');
+    });
+
+    it('the album in the link is cleaned, so it can only ever be a catalogue number', async () => {
+      set(`x1: hours=24, until=${nextWeek}, album=A"<b>&//evil`);
+      expect(params(await scan('x1')).c).toBe('Ab&//evil');
+      const page = (await request(app).get('/pass')).text;
+      expect(page).toContain("'/?cat=' + encodeURIComponent(cat)");
+    });
   });
 
   it('reports how many passes an event has given', async () => {
