@@ -3,6 +3,7 @@ import request from 'supertest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 // QR sign-up (Ian, 2026-12-01): the /go poster page, cash voucher cards and event passes.
 // Cards and passes are ordinary access codes in FileMaker whose clock starts on first use, so
@@ -23,8 +24,9 @@ vi.mock('../../fm-client.js', async (importOriginal) => {
     ...mod,
     fmCreateRecord: vi.fn(async (_layout, fieldData) => {
       if (fm.failAfter != null && fm.rows.length >= fm.failAfter) throw new Error('FM is down');
-      fm.rows.push({ recordId: String(fm.nextId++), fieldData: { ...fieldData } });
-      return {};
+      const recordId = String(fm.nextId++);
+      fm.rows.push({ recordId, fieldData: { ...fieldData } });
+      return { recordId };
     }),
     fmFindRecords: vi.fn(async (_layout, queries) => {
       const data = find(queries);
@@ -197,6 +199,70 @@ describe('voucher cards (admin)', () => {
     expect(res.status).toBe(502);
     expect(res.body.partial).toBe(true);
     expect(res.body.cards).toHaveLength(5);
+  });
+});
+
+// Ian (2026-12-02), for The Vault's free 30-day cards: "these types of freebie vouchers are recorded
+// when playing so we do not pay royalties on give aways".
+describe('free cards and the plays on them', () => {
+  const play = (token, over = {}) => {
+    const r = request(app).post('/api/access/stream-events').set('X-Session-ID', over.session || randomUUID());
+    if (token) r.set('X-Access-Token', token);
+    return r.send({ eventType: 'PLAY', trackRecordId: '4711', durationSec: 200, positionSec: 0, playbackMode: 'FULL', ...over.body });
+  };
+  const plays = () => fm.rows.filter((r) => r.fieldData.TrackRecordID).map((r) => r.fieldData);
+  const batch = async (body) => (await request(app).post('/api/cards/batches').set(ADMIN).send({ days: 30, count: 1, ...body })).body.cards[0];
+
+  it('a free batch is made as giveaway codes, listed as free, and starts like any card', async () => {
+    const card = await batch({ batch: 'VAULT1', free: true, note: 'The Vault' });
+    expect(fm.rows[0].fieldData).toMatchObject({ Token_Type: 'giveaway', Token_Duration_Hours: String(30 * 86400), Notes: '[card VAULT1 #0001] 30-day free card — The Vault' });
+    const list = await request(app).get('/api/cards/batches').set(ADMIN);
+    expect(list.body.batches).toMatchObject([{ batch: 'VAULT1', total: 1, free: true }]);
+    const early = await request(app).post('/api/access/validate').send({ token: card.code, sessionId: 'sess-free-0' });
+    expect(early.body.valid).toBe(false);                        // email first, as for every QR code
+    expect((await startCard(card.code, 'vinyl@example.com')).body).toMatchObject({ ok: true, days: 30 });
+    const ok = await request(app).post('/api/access/validate').send({ token: card.code, sessionId: 'sess-free-1' });
+    expect(ok.body).toMatchObject({ valid: true, type: 'giveaway' });
+    expect((await request(app).post('/api/cards/batches').set(ADMIN).send({ batch: 'VAULT1', days: 30, count: 1 })).status).toBe(400);
+    expect((await request(app).post('/api/cards/batches').set(ADMIN).send({ batch: 'VAULT2', days: 30, count: 1, free: 'yes' })).status).toBe(400);
+  });
+
+  it('a full play on a free card or an event pass is saved as GIVEAWAY; on a sold card it stays FULL', async () => {
+    const free = await batch({ batch: 'VAULT1', free: true });
+    const sold = await batch({ batch: 'B1' });
+    fm.rows.push({ recordId: '900', fieldData: { Token_Code: 'MASS-EVT-001', Token_Type: 'event', Active: 1, Email: 'a@b.co' } });
+    for (const [code, mode] of [[free.code, 'GIVEAWAY'], ['MASS-EVT-001', 'GIVEAWAY'], [sold.code, 'FULL']]) {
+      expect((await play(code)).status).toBe(200);
+      expect(plays().at(-1)).toMatchObject({ Token_Number: code, PlaybackMode: mode });
+    }
+  });
+
+  it('a player cannot call its own play a giveaway, and a preview stays a preview', async () => {
+    const free = await batch({ batch: 'VAULT1', free: true });
+    const sold = await batch({ batch: 'B1' });
+    await play(sold.code, { body: { playbackMode: 'GIVEAWAY' } });
+    await play(free.code, { body: { playbackMode: 'PREVIEW' } });
+    expect(plays().map((p) => p.PlaybackMode)).toEqual(['FULL', 'PREVIEW']);
+  });
+
+  it('a later event without the code does not wipe the mark', async () => {
+    const free = await batch({ batch: 'VAULT1', free: true });
+    const session = randomUUID();
+    await play(free.code, { session });
+    await play(null, { session, body: { eventType: 'PROGRESS', positionSec: 30 } });
+    expect(plays()).toHaveLength(1);
+    expect(plays()[0]).toMatchObject({ EventType: 'PROGRESS', Token_Number: free.code, PlaybackMode: 'GIVEAWAY' });
+  });
+
+  it('a busy FileMaker is not remembered as "no code": the next event marks the play', async () => {
+    const free = await batch({ batch: 'VAULT1', free: true });
+    const session = randomUUID();
+    const { fmFindRecords } = await import('../../fm-client.js');
+    fmFindRecords.mockResolvedValueOnce({ ok: false, code: '812', data: [] });
+    await play(free.code, { session });
+    expect(plays()[0].PlaybackMode).toBe('FULL');
+    await play(free.code, { session, body: { eventType: 'PROGRESS', positionSec: 30 } });
+    expect(plays()[0]).toMatchObject({ Token_Number: free.code, PlaybackMode: 'GIVEAWAY' });
   });
 });
 

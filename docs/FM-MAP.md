@@ -37,6 +37,7 @@ Generated 2026-06-03 from static analysis of both codebases. FM database: `MADSt
 
 **Stream_Events**
 - Created per play event (lib/stream-events.js:108); updated/upserted in access.js:655. v3.1 additionally mirrors events into local SQLite (`data/streams.db`) via lib/stream-ingest.js — FM unchanged, SQLite is additive for charts/metrics.
+- `PlaybackMode`: `FULL` (blank on old rows), `PREVIEW` (guest 30 s), `GIVEAWAY` (full play on a code that was given away: Token_Type `giveaway` or `event`, lib/giveaways.js). **Royalties count FULL/blank only** — a filter of "not PREVIEW" would pay on giveaways.
 
 **API_Hero_Featured** (v3.1 only — layout may not exist in FM yet; flagged as deferred gap)
 - Read: `Active`=1, `Start_Date`/`End_Date` window, `Target_Type` (validated against HERO_TARGET_TYPES)
