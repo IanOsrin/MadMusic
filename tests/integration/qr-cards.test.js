@@ -309,6 +309,52 @@ describe('event passes', () => {
     expect((await request(app).post('/api/cards/event-link').set(ADMIN).send({ e: 'x2', h: 48, u: nextWeek, m: -1 })).status).toBe(400);
   });
 
+  it('a shop QR can give 30 days: each email gets its own code (Ian, for The Vault), and no pass is longer', async () => {
+    const q = await link({ e: 'the-vault', h: 720, m: 0 });
+    const a = await claim(q, 'one@example.com');
+    const b = await claim(q, 'two@example.com');
+    expect(a.body.token).not.toBe(b.body.token);
+    expect(fm.rows.map((r) => r.fieldData)).toMatchObject([
+      { Token_Type: 'event', Token_Duration_Hours: String(30 * 86400), Email: 'one@example.com' },
+      { Token_Type: 'event', Token_Duration_Hours: String(30 * 86400), Email: 'two@example.com' },
+    ]);
+    const ok = await request(app).post('/api/access/validate').send({ token: a.body.token, sessionId: 'sess-vault-1' });
+    expect(Math.round((new Date(ok.body.expirationDate) - Date.now()) / 86400000)).toBe(30);
+    const play = await request(app).post('/api/access/stream-events').set('X-Session-ID', randomUUID()).set('X-Access-Token', a.body.token)
+      .send({ eventType: 'PLAY', trackRecordId: '4711', durationSec: 200, playbackMode: 'FULL' });
+    expect(play.status).toBe(200);
+    expect(fm.rows.at(-1).fieldData).toMatchObject({ Token_Number: a.body.token, PlaybackMode: 'GIVEAWAY' });
+    expect((await request(app).post('/api/cards/event-link').set(ADMIN).send({ e: 'x3', h: 721, u: nextWeek, m: 0 })).status).toBe(400);
+  });
+
+  it('a 30-day pass is one per email (Ian: "Yes, one per email"), also when the limit is on; shorter passes are not', async () => {
+    const vault = await link({ e: 'the-vault', h: 720, m: 0 });
+    const first = await claim(vault, 'Fan@Example.com');
+    expect(first.status).toBe(200);
+    const again = await claim(vault, 'fan@example.com');
+    expect(again.status).toBe(409);
+    expect(JSON.stringify(again.body)).not.toContain(first.body.token);   // an unverified email must not open someone's code
+    const rush = await Promise.all(Array.from({ length: 5 }, () => claim(vault, 'rush@example.com')));
+    expect(rush.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(fm.rows).toHaveLength(2);
+    const other = await link({ e: 'the-vault-cape', h: 720, m: 2 });      // another shop is its own pass
+    expect((await claim(other, 'fan@example.com')).status).toBe(200);
+    expect((await claim(other, 'fan@example.com')).status).toBe(409);
+    expect((await claim(other, 'rush@example.com')).status).toBe(200);
+    expect((await claim(other, 'third@example.com')).status).toBe(410);
+    const gig = await link({ e: 'gig', h: 168, m: 0 });
+    expect((await claim(gig, 'fan@example.com')).status).toBe(200);
+    expect((await claim(gig, 'fan@example.com')).status).toBe(200);
+  });
+
+  it('a FileMaker that cannot answer gives no second pass', async () => {
+    const vault = await link({ e: 'the-vault', h: 720, m: 0 });
+    const { fmFindAll } = await import('../../fm-client.js');
+    fmFindAll.mockResolvedValueOnce({ ok: false, code: '812', data: [] });
+    expect((await claim(vault, 'fan@example.com')).status).toBe(502);
+    expect(fm.rows).toHaveLength(0);
+  });
+
   it('a crowd scanning at once cannot overshoot the limit', async () => {
     const q = await link({ m: 3 });
     const all = await Promise.all(Array.from({ length: 8 }, () => claim(q)));

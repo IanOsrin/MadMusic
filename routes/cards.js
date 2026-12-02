@@ -10,9 +10,9 @@
  */
 import { Router } from 'express';
 import { requireAdminKey } from './admin.js';
-import { makeBatch, batchCards, summarise, listBatches, switchOffBatch, eventPassCount, mintEventPass, redeemCard } from '../lib/voucher-cards.js';
+import { makeBatch, batchCards, summarise, listBatches, switchOffBatch, eventPassCount, emailHasPass, mintEventPass, redeemCard } from '../lib/voucher-cards.js';
 import { isStrictEmail } from '../lib/validators.js';
-import { signPass, checkPassLink, cleanEventId } from '../lib/event-passes.js';
+import { signPass, checkPassLink, cleanEventId, ONE_PER_EMAIL_OVER_HOURS } from '../lib/event-passes.js';
 import { APP_BASE_URL } from '../lib/trial-links.js';
 
 export const cardsAdminRouter = Router();
@@ -93,12 +93,12 @@ passRouter.post('/claim', async (req, res) => {
   if (!check.ok) return res.status(check.status).json({ ok: false, error: check.error });
   const { e, h, m } = check.pass;
   // Every pass carries an email (Ian, 2026-12-01). Any well-formed address for now — no check that
-  // it is real, no one-per-email rule; both to be tightened before the live site.
+  // it is real. A pass longer than a week is one per email (The Vault); shorter ones have no such rule.
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (!isStrictEmail(email)) return res.status(400).json({ ok: false, error: 'Please type your email address.' });
   try {
     // No limit (m = 0): nothing to count, so no queue and no FileMaker read — just make the code.
-    const out = m === 0 ? { token: await mintEventPass(e, h, email) } : await inTurn(e, async () => {
+    const give = () => m === 0 ? mintEventPass(e, h, email).then((token) => ({ token })) : inTurn(e, async () => {
       let c = counts.get(e);
       if (!c || Date.now() - c.at > COUNT_TTL_MS) {
         c = { n: await eventPassCount(e), at: Date.now() };
@@ -109,6 +109,11 @@ passRouter.post('/claim', async (req, res) => {
       c.n += 1;
       return { token };
     });
+    // Same email twice at once takes turns too. The first code is never handed back: the email is
+    // not verified, so that would give a stranger who types it the owner's account.
+    const out = h <= ONE_PER_EMAIL_OVER_HOURS ? await give()
+      : await inTurn(`${e}|${email}`, async () => (await emailHasPass(e, email)) ? { again: true } : give());
+    if (out.again) return res.status(409).json({ ok: false, error: 'This email has already had its free pass.' });
     if (out.full) return res.status(410).json({ ok: false, error: 'All the free passes for this event have been claimed.' });
     console.log(`[cards] Event pass for ${e}: ${out.token} (${h} h)`);
     res.json({ ok: true, token: out.token, hours: h });

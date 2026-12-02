@@ -41,7 +41,7 @@
   <main>
     <img class="logo" src="/img/Madmusiclogonew-dark.png" alt="MAD — Music Africa Direct" width="160" height="46">
     <div class="badge" id="eventName" hidden></div>
-    <h1 id="title">Your free event pass</h1>
+    <h1 id="title">Your free pass</h1>
     <p class="lede" id="lede">100 years of South African music, from the original Gallo masters.</p>
 
     <div id="emailBox">
@@ -51,7 +51,7 @@
     <button class="btn primary" id="claimBtn" type="button">Start listening free</button>
     <a class="btn primary" id="listenBtn" href="/" hidden>Start listening</a>
     <p class="msg" id="msg" role="status" hidden></p>
-    <p class="fine" id="haveCode" hidden>This phone already has a MAD code. <a href="#" id="useAnyway">Use the event pass instead</a></p>
+    <p class="fine" id="haveCode" hidden>This phone already has a MAD code. <a href="#" id="useAnyway">Use the free pass instead</a></p>
     <p class="fine">No card needed, just your email. When the pass ends you can <a href="/go?src=event">subscribe or start a free trial</a>.</p>
   </main>
 
@@ -67,7 +67,7 @@
 
     if (!link.e || !link.s || !(hours > 0)) {
       $('claimBtn').hidden = true;
-      say('This event link is not complete. Please scan the QR code again.', 'bad');
+      say('This link is not complete. Please scan the QR code again.', 'bad');
       return;
     }
     $('eventName').textContent = link.e.replace(/-/g, ' ');
