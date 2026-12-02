@@ -129,6 +129,23 @@ describe('GET /?al=<album>&ar=<artist> (album share landing)', () => {
     expect(res.text).toContain('"catalogue":"CAT 777"');
   });
 
+  it('opens an album by catalogue number (/?cat= — an event QR), on a phone in the mobile app; unknown = plain app', async () => {
+    const { albumCache, albumMissCache } = await import('../../cache.js');
+    albumCache.set('album:CAT 777:::200', { ok: true, items, total: 2, offset: 0, limit: 200 });
+    albumMissCache.set('album:CAT 778:::200', { ok: true, items: [], total: 0, offset: 0, limit: 200 });
+    for (const page of ['/', '/mobile']) {
+      const res = await request(app).get(`${page}?cat=CAT%20777`);
+      expect(res.text).toContain('"kind":"album"');
+      expect(res.text).toContain('"catalogue":"CAT 777"');
+    }
+    const phone = await request(app).get('/?cat=CAT%20777').set('User-Agent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148 Safari');
+    expect(phone.status).toBe(302);
+    expect(phone.headers.location).toBe('/mobile?cat=CAT+777');
+    const notYet = await request(app).get('/?cat=CAT%20778');
+    expect(notYet.status).toBe(200);
+    expect(notYet.text).not.toContain('window.__SHARE_TRACK=');
+  });
+
   it('works on the phone page too', async () => {
     const res = await request(app).get('/mobile?al=' + encodeURIComponent('Album <Z>') + '&ar=The%20Band');
     expect(res.status).toBe(200);

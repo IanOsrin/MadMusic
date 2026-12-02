@@ -59,6 +59,8 @@
   (function () {
     var q = new URLSearchParams(location.search);
     var link = { e: q.get('e') || '', h: q.get('h') || '', u: q.get('u') || '', m: q.get('m') || '', s: q.get('s') || '' };
+    var cat = (q.get('c') || '').trim().slice(0, 60);          // the event's album, if it has one
+    var dest = cat ? '/?cat=' + encodeURIComponent(cat) : '/';
     var hours = parseInt(link.h, 10);
     var $ = function (id) { return document.getElementById(id); };
     var msg = $('msg');
@@ -70,6 +72,7 @@
       say('This link is not complete. Please scan the QR code again.', 'bad');
       return;
     }
+    $('listenBtn').href = dest;
     $('eventName').textContent = link.e.replace(/-/g, ' ');
     $('eventName').hidden = false;
     $('title').textContent = 'Free ' + span + ' of MAD';
@@ -115,15 +118,16 @@
     });
 
     $('claimBtn').addEventListener('click', function () {
-      if (mine) { signIn(mine); location.href = '/'; return; }
+      if (mine) { signIn(mine); location.href = dest; return; }
       var email = $('passEmail').value.trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { say('Please type your email address.', 'bad'); $('passEmail').focus(); return; }
       var btn = $('claimBtn');
+      var status = 0;
       btn.disabled = true;
       btn.textContent = 'Getting your pass…';
       msg.hidden = true;
       fetch('/api/pass/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ email: email }, link)) })
-        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (r) { status = r.status; return r.json().catch(function () { return {}; }); })
         .then(function (data) {
           if (data && data.ok && data.token) {
             try { window.umami && window.umami.track('event-pass', { event: link.e }); } catch (e) {}
@@ -131,6 +135,10 @@
             return;
           }
           say((data && data.error) || 'Something went wrong. Please try again.', 'bad');
+          if (cat && (status === 409 || status === 410)) {         // no pass for them, but the album is still theirs to see
+            $('listenBtn').textContent = 'Go to the album';
+            $('listenBtn').hidden = false;
+          }
           btn.disabled = false;
           btn.textContent = 'Start listening free';
         })

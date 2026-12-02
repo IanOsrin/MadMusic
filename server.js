@@ -49,6 +49,7 @@ import { isPgEnabled, closePgPool } from './lib/pg.js';
 import { METADATA_SOURCE } from './lib/metadata-source.js';
 import { loadAccessTokens } from './lib/token-store.js';
 import { loadPlaylistByShareId } from './lib/playlist-store.js';
+import { eventLinkTarget, cleanCatalogue } from './lib/event-links.js';
 import { getTrackShareMeta, albumShareMetaFromItems, buildOgTags, inlineJson } from './lib/share-meta.js';
 import { payChoice } from './lib/stripe.js';
 import { warmGeo } from './lib/geo.js';
@@ -1049,10 +1050,12 @@ async function sendShareLanding(req, res, filename) {
   const shareId = normalizeShareId(String(req.query?.share || ''));
   // Album share link (2026-11-27): /?al=<album title>&ar=<artist> — the share icon on covers.
   const albumTitle  = trackId ? '' : String(req.query?.al || '').trim().slice(0, 200);
+  // An event QR's album: /?cat=<catalogue number> (lib/event-links.js).
+  const albumCat    = (trackId || albumTitle) ? '' : cleanCatalogue(req.query?.cat);
   const albumArtist = String(req.query?.ar || '').trim().slice(0, 200);
   // Curated playlist share link (2026-11-27): /?pl=<playlist name>.
-  const publicPlaylistName = (trackId || albumTitle) ? '' : String(req.query?.pl || '').trim().slice(0, 200);
-  if (!trackId && !shareId && !albumTitle && !publicPlaylistName) return false;
+  const publicPlaylistName = (trackId || albumTitle || albumCat) ? '' : String(req.query?.pl || '').trim().slice(0, 200);
+  if (!trackId && !shareId && !albumTitle && !albumCat && !publicPlaylistName) return false;
 
   let ogBlock = '';
   let bootstrap = null;
@@ -1072,14 +1075,14 @@ async function sendShareLanding(req, res, filename) {
         });
         bootstrap = { kind: 'track', ...meta };
       }
-    } else if (albumTitle) {
+    } else if (albumTitle || albumCat) {
       // Same lookup (and caches) as GET /api/album. A cover's artist can be a song's artist
       // rather than the album's, so fall back to the title alone.
-      let found = albumArtist ? await findAlbumItems({ title: albumTitle, artist: albumArtist, limit: 200 }) : null;
-      if (!found?.response?.items?.length) found = await findAlbumItems({ title: albumTitle, limit: 200 });
+      let found = (albumTitle && albumArtist) ? await findAlbumItems({ title: albumTitle, artist: albumArtist, limit: 200 }) : null;
+      if (!found?.response?.items?.length) found = await findAlbumItems(albumCat ? { cat: albumCat, limit: 200 } : { title: albumTitle, limit: 200 });
       const meta = albumShareMetaFromItems(found?.response?.items);
       if (meta) {
-        const qs = new URLSearchParams({ al: albumTitle, ...(albumArtist ? { ar: albumArtist } : {}) });
+        const qs = new URLSearchParams(albumCat ? { cat: albumCat } : { al: albumTitle, ...(albumArtist ? { ar: albumArtist } : {}) });
         ogBlock = buildOgTags({
           type: 'music.album',
           url: `${origin}/?${qs}`,
@@ -1158,10 +1161,10 @@ const qrCampaign = (src) => {
 // sendHtml() serves a pre-processed in-memory copy with deploy-stamped asset URLs
 app.get('/', async (req, res) => {
   const t = String(req.query?.t || '').trim();
-  // A shared track opened on a phone belongs in the mobile app. Crawlers
+  // A shared track (or an event QR's album) opened on a phone belongs in the mobile app. Crawlers
   // (facebookexternalhit, WhatsApp, Twitterbot) don't match the mobile UA
   // regex, so they read the OG tags from this URL directly.
-  if (t && MOBILE_UA.test(req.headers['user-agent'] || '')) {
+  if ((t || req.query?.cat) && MOBILE_UA.test(req.headers['user-agent'] || '')) {
     // Forward the whole query string, not just t — share links carry utm_*
     // params (e.g. from YouTube descriptions) that analytics attributes by.
     const qs = new URLSearchParams(
@@ -1200,6 +1203,10 @@ app.get('/go', (req, res) => {
   sendHtml(res, 'go.html');
 });
 app.get('/pass', (_req, res) => sendHtml(res, 'pass.html'));               // an event QR's page
+app.get('/e/:event', (req, res) => {                                       // the address printed on an event's QR (lib/event-links.js)
+  res.set('Cache-Control', 'no-store');
+  res.redirect(302, eventLinkTarget(req.params.event));
+});
 app.get('/card', (_req, res) => sendHtml(res, 'card.html'));               // a voucher card's QR page
 app.get('/admin/cards', (_req, res) => sendHtml(res, 'admin-cards.html')); // asks for the admin key; holds no secrets
 
