@@ -16,6 +16,7 @@ import { timingSafeEqualStr } from '../lib/crypto-utils.js';
 import { trialConfirmSig, trialConfirmUrl } from '../lib/trial-links.js';
 import { readEvent, isSubscriptionCharge, findSubscriptionRecord, linkSubscription, extendSubscription, noteCancelled } from '../lib/subscriptions.js';
 import { oneFreeCode } from '../lib/free-codes.js';
+import { openOffer, offerPrice, OFFER_PLAN } from '../lib/renewal-offers.js';
 import { pendingPaymentsCache, processedWebhookEventsCache } from '../cache.js';
 import { isStrictEmail } from '../lib/validators.js';
 import { bumpTaster, cleanCampaign } from '../lib/taster-stats.js';
@@ -135,9 +136,39 @@ router.get('/subscription-plan', (req, res) => {
   });
 });
 
+// The page behind an emailed discount link (lib/renewal-offers.js): may it be used, and at what price.
+router.get('/offer', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const o = await openOffer(req.query);
+    if (!o.ok) return res.status(o.status).json({ ok: false, error: o.error });
+    const plan = PAYSTACK_PLANS[OFFER_PLAN];
+    const mode = paymentMode();
+    const usd = stripeUsdCents(OFFER_PLAN);
+    const rand = (c) => `R${(c / 100).toFixed(2)}`;
+    res.json({
+      ok: true, days: plan.days, percent: o.percent, ends: new Date(o.ends).toISOString(),
+      rand: usd && (mode === 'stripe' || randWithheld(req)) ? null : { was: rand(plan.amount), now: rand(offerPrice(plan.amount, o.percent)) },
+      usd: mode === 'paystack' || !usd ? null : { was: usdDisplay(usd), now: usdDisplay(offerPrice(usd, o.percent)) },
+    });
+  } catch (err) {
+    console.error('[MASS] Offer check failed:', err?.message || err);
+    res.status(502).json({ ok: false, error: 'We could not check your offer just now. Please try again in a minute.' });
+  }
+});
+
 router.post('/initialize', async (req, res) => {
   try {
-    const { email, plan, source } = req.body;
+    const { source } = req.body;
+    let { email, plan } = req.body;
+    // A discount link decides the buyer, the plan and the price — nothing the browser sends does.
+    let percentOff = 0;
+    if (req.body.offer) {
+      const o = await openOffer(req.body.offer);
+      if (!o.ok) return res.status(o.status).json({ ok: false, error: o.error });
+      ({ email, percent: percentOff } = o);
+      plan = OFFER_PLAN;
+    }
     const via = viaCampaign(req.body);
 
     if (!isStrictEmail(email)) {
@@ -148,6 +179,8 @@ router.post('/initialize', async (req, res) => {
     if (!selectedPlan) {
       return res.status(400).json({ ok: false, error: `Invalid plan. Choose: ${Object.keys(PAYSTACK_PLANS).join(', ')}` });
     }
+    const amount = offerPrice(selectedPlan.amount, percentOff);
+    const planId = percentOff ? `${plan}, ${percentOff}% off` : plan;   // shows in the code's Notes in FileMaker
     if (!useStripeFor(req.body.gateway) && randWithheld(req)) {
       console.log(`[MASS] Rand checkout refused outside Africa (${visitorCountry(req)}): plan=${plan}`);
       return res.status(403).json({ ok: false, error: RAND_IS_FOR_AFRICA, useStripe: true });
@@ -156,16 +189,16 @@ router.post('/initialize', async (req, res) => {
     // Stripe (PAYMENT_GATEWAY=stripe, or =choice and the customer pressed "Pay in US Dollars or
     // Euro"): the same plans and return trip, at the pass's US-dollar price (lib/stripe.js).
     if (useStripeFor(req.body.gateway)) {
-      const usd = stripeUsdCents(plan);
-      const tooSmall = usd ? null : stripeTooSmall(selectedPlan.amount);
+      const usd = stripeUsdCents(plan) && offerPrice(stripeUsdCents(plan), percentOff);
+      const tooSmall = usd ? null : stripeTooSmall(amount);
       if (tooSmall) return res.status(400).json({ ok: false, error: tooSmall });
       const isMobile = source === 'mobile';
       const out = await createOneOffCheckout({
         email: email.trim().toLowerCase(),
-        amountCents: usd || selectedPlan.amount,
+        amountCents: usd || amount,
         currency: usd ? 'usd' : 'zar',
         name: `MAD — ${selectedPlan.label}`,
-        metadata: { plan_id: plan, plan_label: selectedPlan.label, days: selectedPlan.days, source: isMobile ? 'mobile' : 'desktop', ...(via ? { via } : {}) },
+        metadata: { plan_id: planId, plan_label: selectedPlan.label, days: selectedPlan.days, source: isMobile ? 'mobile' : 'desktop', ...(via ? { via } : {}) },
         successUrl: withStripeRef(`${appBase(req)}/api/payments/callback${isMobile ? '?source=mobile' : ''}`),
         cancelUrl: `${appBase(req)}${isMobile ? '/mobile.html' : '/'}`,
       });
@@ -192,11 +225,11 @@ router.post('/initialize', async (req, res) => {
 
     const paystackPayload = {
       email: email.trim().toLowerCase(),
-      amount: selectedPlan.amount,
+      amount,
       currency: 'ZAR',
       callback_url: callbackUrl,
       metadata: {
-        plan_id: plan,
+        plan_id: planId,
         plan_label: selectedPlan.label,
         days: selectedPlan.days,
         source: source === 'mobile' ? 'mobile' : 'desktop',
@@ -204,7 +237,7 @@ router.post('/initialize', async (req, res) => {
       }
     };
     // Don't log the full payload — it contains the customer email (PII).
-    console.log(`[MASS] Paystack initialize: plan=${plan} amount=${selectedPlan.amount} source=${source === 'mobile' ? 'mobile' : 'desktop'}`);
+    console.log(`[MASS] Paystack initialize: plan=${planId} amount=${amount} source=${source === 'mobile' ? 'mobile' : 'desktop'}`);
 
     const data = await paystackRequest('POST', '/transaction/initialize', paystackPayload);
 

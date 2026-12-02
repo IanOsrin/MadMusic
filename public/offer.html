@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
+  <title>Your MAD offer</title>
+  <meta name="robots" content="noindex">
+  <!-- The discount in a "your free pass has ended" email (lib/renewal-offers.js). A purchase surface:
+       withheld inside the store app (html.native-app hides it, and the script checks again). -->
+  <script>
+    if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
+      document.documentElement.classList.add('native-app');
+    }
+  </script>
+  <style>
+    :root { --bg:#121212; --card:#1d1d22; --line:#2c2c33; --text:#f2f2f2; --muted:#b3b3bb; --accent:#8b5cf6; --accent2:#a78bfa; --bad:#ff8a8a; --good:#7ee2a8; }
+    * { box-sizing:border-box; }
+    html, body { margin:0; background:var(--bg); color:var(--text); }
+    body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; min-height:100vh; display:flex; justify-content:center;
+           padding:max(28px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); }
+    main { width:100%; max-width:420px; text-align:center; }
+    .logo { display:block; height:46px; width:auto; margin:4px auto 22px; }
+    h1 { font-size:1.65rem; line-height:1.2; margin:0 0 8px; letter-spacing:-.01em; }
+    .lede { color:var(--muted); line-height:1.5; margin:0 0 26px; }
+    .btn { display:block; width:100%; margin:0 0 12px; padding:16px 18px; border-radius:16px; border:1px solid var(--line);
+           background:var(--card); color:var(--text); font:inherit; font-size:1.12rem; font-weight:700; text-decoration:none; cursor:pointer; text-align:center; }
+    .btn small { display:block; margin-top:4px; font-size:.86rem; font-weight:500; color:var(--muted); }
+    .btn.primary { background:linear-gradient(135deg,var(--accent),var(--accent2)); border-color:transparent; color:#fff; }
+    .btn.primary small { color:rgba(255,255,255,.88); }
+    .btn:focus-visible, input:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+    .btn[disabled] { opacity:.6; cursor:default; }
+    form { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin:0 0 12px; text-align:left; }
+    label { display:block; font-weight:600; margin:0 0 8px; }
+    input[type=email] { width:100%; padding:14px; border-radius:12px; border:1px solid var(--line); background:#0d0d10; color:var(--text); font:inherit; font-size:1.05rem; margin:0 0 12px; }
+    form .btn { margin:0; }
+    .fine { color:var(--muted); font-size:.86rem; line-height:1.45; margin:10px 0 0; }
+    .msg { margin:10px 0 0; line-height:1.45; }
+    .msg.bad { color:var(--bad); }
+    .done { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px 16px; margin:0 0 12px; }
+    .done h2 { margin:0 0 6px; font-size:1.3rem; color:var(--good); }
+    .done p { color:var(--muted); line-height:1.5; margin:0 0 16px; }
+    .more { margin:18px 0 0; color:var(--muted); }
+    .more a { color:var(--accent2); font-weight:600; text-decoration:none; padding:6px; }
+    [hidden] { display:none !important; }
+    html.native-app .web-only { display:none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="logo" src="/img/Madmusiclogonew-dark.png" alt="MAD — Music Africa Direct" width="160" height="46">
+    <h1 id="title">Keep the music playing</h1>
+    <p class="lede" id="lede">Checking your offer…</p>
+    <button class="btn primary web-only" id="randBtn" type="button" hidden></button>
+    <button class="btn web-only" id="usdBtn" type="button" hidden></button>
+    <p class="fine web-only" id="fine" hidden>Pay once. It doesn’t renew by itself. We email your new code to the address your free pass was sent to.</p>
+    <p class="msg" id="msg" role="status" hidden></p>
+    <p class="more web-only" id="plans" hidden><a href="/access?buy=1">See all plans</a></p>
+    <p class="more"><a href="/">Go to MAD</a></p>
+  </main>
+
+  <script>
+  (function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var native = document.documentElement.classList.contains('native-app');
+    var say = function (text) { $('msg').textContent = text; $('msg').className = 'msg bad'; $('msg').hidden = false; };
+    if (native) { $('lede').textContent = 'This page isn’t available in the app.'; return; }   // store policy: nothing to buy here
+    var q = new URLSearchParams(location.search);
+    var offer = { c: q.get('c') || '', p: q.get('p') || '', x: q.get('x') || '', s: q.get('s') || '' };
+    var buttons = [];
+    var label = function (btn, text, price) {
+      btn.textContent = text + ' ' + price.now;
+      var was = document.createElement('small');
+      was.textContent = 'instead of ' + price.was;
+      btn.appendChild(was);
+      btn.hidden = false;
+      buttons.push(btn);
+    };
+    fetch('/api/payments/offer?' + new URLSearchParams(offer))
+      .then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (d) {
+        if (!d || !d.ok) {
+          $('lede').textContent = (d && d.error) || 'Something went wrong. Please try again.';
+          $('plans').hidden = false;
+          return;
+        }
+        $('title').textContent = d.percent + '% off your next ' + d.days + ' days';
+        var until = new Date(d.ends).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+        $('lede').textContent = 'A hundred years of South African music, from the original Gallo masters. Your offer is open until ' + until + '.';
+        if (d.rand) label($('randBtn'), d.usd ? 'Pay in Rand' : 'Get ' + d.days + ' days for', d.rand);
+        if (d.usd) label($('usdBtn'), d.rand ? 'Pay in US Dollars or Euro' : 'Get ' + d.days + ' days for', d.usd);
+        if (!d.rand) $('usdBtn').classList.add('primary');
+        $('fine').hidden = false;
+      })
+      .catch(function () { $('lede').textContent = 'No connection. Please check your internet and try again.'; });
+
+    var pay = function (gateway) {
+      buttons.forEach(function (b) { b.disabled = true; });
+      $('msg').hidden = true;
+      fetch('/api/payments/initialize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ offer: offer, gateway: gateway, source: /iphone|ipod|android.+mobile/i.test(navigator.userAgent) ? 'mobile' : 'desktop', via: { campaign: 'renewal-offer' } })
+      })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (d) {
+          if (d && d.ok && d.authorization_url) { location.href = d.authorization_url; return; }
+          say((d && d.error) || 'Something went wrong. Please try again.');
+          buttons.forEach(function (b) { b.disabled = false; });
+        })
+        .catch(function () {
+          say('No connection. Please check your internet and try again.');
+          buttons.forEach(function (b) { b.disabled = false; });
+        });
+    };
+    $('randBtn').addEventListener('click', function () { pay('paystack'); });
+    $('usdBtn').addEventListener('click', function () { pay('stripe'); });
+  })();
+  </script>
+</body>
+</html>

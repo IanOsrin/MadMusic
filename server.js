@@ -491,7 +491,7 @@ app.use('/api/', apiLimiter);
 
 // Apply stricter rate limits to expensive and payment-sensitive endpoints
 app.use(['/api/explore', '/api/trending', '/api/featured-albums', '/api/missing-audio-songs', '/api/singles'], expensiveLimiter);
-app.use(['/api/payments/initialize', '/api/payments/subscribe', '/api/ringtone/initiate'], paymentLimiter);
+app.use(['/api/payments/initialize', '/api/payments/subscribe', '/api/payments/offer', '/api/ringtone/initiate'], paymentLimiter);
 app.use('/api/payments/trial', trialLimiter);
 // Event-pass claims (routes/cards.js): a crowd at one venue often shares one IP (venue Wi-Fi,
 // mobile-network NAT), so this is looser than the trial limiter — the event's own use limit and
@@ -605,7 +605,7 @@ app.use('/api/', async (req, res, next) => {
     // Global Favourites rail (aggregate library-save counts, no user data) —
     // shown to guests since 2026-07-17 (lives on the G100 page).
     '/global-favorites',
-    '/auth', '/payments/initialize', '/payments/subscribe', '/payments/trial', '/payments/callback',
+    '/auth', '/payments/initialize', '/payments/subscribe', '/payments/offer', '/payments/trial', '/payments/callback',
     '/payments/webhook', '/payments/stripe-webhook', '/payments/plans', '/payments/subscription-plan',
     '/contact',   // "Contact us" — must work for people who can't sign in (rate-limited above)
     '/access/stream-events', '/access/logout', '/access/email/', '/health',
@@ -1161,6 +1161,7 @@ app.get('/e/:event', (req, res) => {                                       // th
   res.set('Cache-Control', 'no-store');
   res.redirect(302, eventLinkTarget(req.params.event));
 });
+app.get('/offer', (_req, res) => sendHtml(res, 'offer.html'));             // the discount in a "your free pass has ended" email
 app.get('/card', (_req, res) => sendHtml(res, 'card.html'));               // a voucher card's QR page
 app.get('/admin/cards', (_req, res) => sendHtml(res, 'admin-cards.html')); // asks for the admin key; holds no secrets
 
@@ -1289,6 +1290,8 @@ if (!serverStarted) {
 try {
   const { startTrialReminders } = await import('./lib/trial-reminders.js');
   startTrialReminders();
+  const { startPassRenewals } = await import('./lib/pass-renewals.js');   // PASS_RENEWALS_ENABLED=true, live only
+  startPassRenewals();
 } catch (err) {
   console.warn('[MASS] Trial reminders not started:', err?.message || err);
 }
