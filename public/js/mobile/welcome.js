@@ -6,8 +6,8 @@
 // is filled from the site's own plan list (/api/payments/plans + /subscription-plan), so it can
 // never show a stale price — and inside the store app (isNativeApp) it shows only the free trial:
 // naming outside prices there breaks Google/Apple rules.
-import { switchTab } from './nav.js?v=61';
-import { isNativeApp, buyAccess, startTrial } from './auth.js?v=61';
+import { switchTab } from './nav.js?v=62';
+import { isNativeApp, buyAccess, startTrial } from './auth.js?v=62';
 
 const KEY = 'mad_welcome_seen_v1';
 const COVERS = [   // real MAD artwork, from the live image server
@@ -26,7 +26,7 @@ export function maybeShowWelcome() {
   let token = '';
   try { token = localStorage.getItem('mass_access_token') || ''; } catch (_) {}
   const p = new URLSearchParams(location.search);
-  if (seen() || token || ['t', 'al', 'pl', 'token', 'payment', 'buy', 'contact', 'code'].some((k) => p.has(k))) return;
+  if (seen() || token || ['t', 'al', 'pl', 'token', 'payment', 'buy', 'contact', 'code', 'tab'].some((k) => p.has(k))) return;
   showWelcome();
 }
 

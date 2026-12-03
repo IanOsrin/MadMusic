@@ -16,8 +16,8 @@
 // the floor (re-assert home, stay in app); a second Back leaves — "stay on home once,
 // then exit".
 
-import { state, elements } from './state.js?v=61';
-import { switchTab } from './nav.js?v=61';
+import { state, elements } from './state.js?v=62';
+import { switchTab } from './nav.js?v=62';
 
 const HOME = 'newreleases';
 let _seq = 0;

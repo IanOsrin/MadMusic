@@ -330,3 +330,20 @@ describe('phone: albums and curated playlists can be shared (2026-11-27)', () =>
     expect(mobileJs).toMatch(/new URLSearchParams\(\{ pl: playlistName \}\)/);
   });
 });
+
+// Ian (2026-12-03): the Gallo G100 Festival QR lands on the G100 page — /?tab=g100 from the pass page.
+describe('an event QR can land on the G100 page (2026-12-03)', () => {
+  const main = readFileSync(join(mobileDir, 'main.js'), 'utf8');
+  const welcome = readFileSync(join(mobileDir, 'welcome.js'), 'utf8');
+  const app = readFileSync(join(root, 'public', 'app.html'), 'utf8');
+  it('the phone opens G100 for ?tab=g100, and nothing else that link names', () => {
+    expect(main).toMatch(/tab = p\.get\('tab'\) === 'g100' \? 'g100' : ''/);
+    expect(main).toMatch(/if \(tab\) switchTab\(tab\)/);
+    expect(main).toMatch(/else if \(buy && !isNativeApp\(\)\) buyAccess\(\)/);   // a G100 link never opens the plans
+    expect(welcome).toMatch(/'code', 'tab'\]/);
+  });
+  it('the computer opens G100 for ?tab=g100', () => {
+    expect(app).toMatch(/if \(linkQs\.get\('tab'\) === 'g100'\) \{\s*lastView = 'g100';/);
+    expect(app).toContain('id="view-g100"');
+  });
+});

@@ -2,8 +2,8 @@
 // 2026-09-28). Same feed as the desktop rail (GET /api/global-favorites, public, SWR-cached):
 // tracks flagged Global_Favorites in the catalogue. Every value shown comes from the record —
 // rank is just the order the feed returns; the right-hand time is the track's own Duration.
-import { getArtworkUrl, getTitleField, getArtistField, getAlbumField, escapeHtml } from './fields.js?v=61';
-import { openAlbumForTrack, playSongInAlbum, showArtistTracks } from './cards.js?v=61';
+import { getArtworkUrl, getTitleField, getArtistField, getAlbumField, escapeHtml } from './fields.js?v=62';
+import { openAlbumForTrack, playSongInAlbum, showArtistTracks } from './cards.js?v=62';
 
 const LIMIT = 10;
 

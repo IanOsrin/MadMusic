@@ -1,8 +1,8 @@
 // Home rail: New Releases (mobile).
 
-import { elements, state } from './state.js?v=61';
-import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, getTitleField, hasValidArtwork, hasValidAudio } from './fields.js?v=61';
-import { openWholeAlbum, renderAlbumTileGrid } from './cards.js?v=61';
+import { elements, state } from './state.js?v=62';
+import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, getTitleField, hasValidArtwork, hasValidAudio } from './fields.js?v=62';
+import { openWholeAlbum, renderAlbumTileGrid } from './cards.js?v=62';
 
 export async function loadNewReleases(forceRefresh = false) {
       const container = elements.newReleasesContent;

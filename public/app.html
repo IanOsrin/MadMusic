@@ -6570,6 +6570,16 @@
     // Guard against stale localStorage naming a removed view (e.g. 'highlights'):
     // showView would hide everything and show nothing.
     if (!document.getElementById('view-' + lastView)) lastView = 'albums';
+    // An event QR may land on G100: /?tab=g100 (lib/event-links.js, the Gallo G100 Festival).
+    try {
+      var linkQs = new URLSearchParams(window.location.search);
+      if (linkQs.get('tab') === 'g100') {
+        lastView = 'g100';
+        linkQs.delete('tab');
+        var rest = linkQs.toString();
+        history.replaceState(history.state, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+      }
+    } catch (e) {}
     showView(lastView);
 
     document.querySelectorAll('.nav-item[data-view]').forEach(function(item) {

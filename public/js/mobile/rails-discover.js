@@ -1,10 +1,10 @@
 // Home rail: Discover feed (mobile).
 
-import { elements, state } from './state.js?v=61';
-import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, getGenreField, hasValidArtwork, hasValidAudio } from './fields.js?v=61';
-import { search } from './search.js?v=61';
-import { createAlbumTile, showAlbumTracksModal } from './cards.js?v=61';
-import { playTrack, renderPlayerQueue } from './player.js?v=61';
+import { elements, state } from './state.js?v=62';
+import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, getGenreField, hasValidArtwork, hasValidAudio } from './fields.js?v=62';
+import { search } from './search.js?v=62';
+import { createAlbumTile, showAlbumTracksModal } from './cards.js?v=62';
+import { playTrack, renderPlayerQueue } from './player.js?v=62';
 
 export async function refreshDiscover() {
       // Clear the album cache so fresh counts are fetched after reload

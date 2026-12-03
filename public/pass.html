@@ -60,7 +60,8 @@
     var q = new URLSearchParams(location.search);
     var link = { e: q.get('e') || '', h: q.get('h') || '', u: q.get('u') || '', m: q.get('m') || '', s: q.get('s') || '' };
     var cat = (q.get('c') || '').trim().slice(0, 60);          // the event's album, if it has one
-    var dest = cat ? '/?cat=' + encodeURIComponent(cat) : '/';
+    var page = q.get('pg') === 'g100' ? 'g100' : '';            // or the page it lands on (lib/event-links.js)
+    var dest = cat ? '/?cat=' + encodeURIComponent(cat) : page ? '/?tab=' + page : '/';
     var hours = parseInt(link.h, 10);
     var $ = function (id) { return document.getElementById(id); };
     var msg = $('msg');
@@ -135,8 +136,8 @@
             return;
           }
           say((data && data.error) || 'Something went wrong. Please try again.', 'bad');
-          if (cat && (status === 409 || status === 410)) {         // no pass for them, but the album is still theirs to see
-            $('listenBtn').textContent = 'Go to the album';
+          if ((cat || page) && (status === 409 || status === 410)) {   // no pass for them, but the album or page is still theirs to see
+            $('listenBtn').textContent = cat ? 'Go to the album' : 'Go to G100';
             $('listenBtn').hidden = false;
           }
           btn.disabled = false;
