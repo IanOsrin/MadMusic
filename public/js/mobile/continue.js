@@ -5,9 +5,9 @@
 // The design's rule applies: nothing invented. A row shows the track's own title and artist and a
 // progress bar — never a "time left" guess (per-track position and duration are real here, but the
 // bar is what the design specifies). Guests hear 30-second previews, so they always start at 0.
-import { elements, state } from './state.js?v=60';
-import { getArtworkUrl, getTitleField, getArtistField, escapeHtml } from './fields.js?v=60';
-import { openAlbumForTrack, playSongInAlbum } from './cards.js?v=60';
+import { elements, state } from './state.js?v=62';
+import { getArtworkUrl, getTitleField, getArtistField, escapeHtml } from './fields.js?v=62';
+import { openAlbumForTrack, playSongInAlbum } from './cards.js?v=62';
 
 const KEY = 'mad_continue_v1';
 const MAX = 12;

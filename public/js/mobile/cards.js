@@ -1,12 +1,12 @@
 // Album/track card builders + their modals for the mobile app.
 
-import { elements, state } from './state.js?v=60';
-import { escapeHtml, getAlbumArtist, getAlbumField, getArtistField, getArtworkUrl, getGenreField, getTitleField } from './fields.js?v=60';
-import { switchTab } from './nav.js?v=60';
-import { search } from './search.js?v=60';
-import { closeModal, playTrack, renderPlayerQueue } from './player.js?v=60';
-import { pushOverlay, replaceOverlay } from './router.js?v=60';
-import { shareLink, showToast } from './util.js?v=60';
+import { elements, state } from './state.js?v=62';
+import { escapeHtml, getAlbumArtist, getAlbumField, getArtistField, getArtworkUrl, getGenreField, getTitleField } from './fields.js?v=62';
+import { switchTab } from './nav.js?v=62';
+import { search } from './search.js?v=62';
+import { closeModal, playTrack, renderPlayerQueue } from './player.js?v=62';
+import { pushOverlay, replaceOverlay } from './router.js?v=62';
+import { shareLink, showToast } from './util.js?v=62';
 
 // ── Shared album tile (the New Releases / G100 look) ─────────────────────────
 // One square-cover tile: first tap reveals the title/artist overlay, second tap

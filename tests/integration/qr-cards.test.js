@@ -506,6 +506,22 @@ describe('event passes', () => {
       const page = (await request(app).get('/pass')).text;
       expect(page).toContain("'/?cat=' + encodeURIComponent(cat)");
     });
+
+    // Ian (2026-12-03), Gallo G100 Festival: "we can land on the G100 page which I will customise".
+    it('can land on the G100 page instead; only named pages, and an album wins', async () => {
+      set(`gallo-g100-festival: hours=72, until=${nextWeek}, page=G100`);
+      const res = await scan('Gallo-G100-Festival');
+      expect(params(res)).toMatchObject({ e: 'gallo-g100-festival', h: '72', pg: 'g100' });
+      expect((await claim(params(res))).status).toBe(200);
+      set(`gallo-g100-festival: hours=72, until=${nextWeek}, page=https://evil.example`);
+      expect(params(await scan('gallo-g100-festival')).pg).toBeUndefined();
+      set(`gallo-g100-festival: hours=72, until=${nextWeek}, page=g100, album=CDGMP 123`);
+      expect(params(await scan('gallo-g100-festival'))).toMatchObject({ c: 'CDGMP 123' });
+      expect(params(await scan('gallo-g100-festival')).pg).toBeUndefined();
+      const page = (await request(app).get('/pass')).text;
+      expect(page).toContain("q.get('pg') === 'g100'");
+      expect(page).toContain("'/?tab=' + page");
+    });
   });
 
   it('reports how many passes an event has given', async () => {

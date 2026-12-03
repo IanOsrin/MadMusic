@@ -1,8 +1,8 @@
 // Playback engine + now-playing modal for the mobile app.
 
-import { elements, state } from './state.js?v=60';
-import { formatTime, generateSessionId, showToast } from './util.js?v=60';
-import { escapeHtml, getAlbumField, getArtistField, getArtworkUrl, getAudioUrl, getGenreField, getTitleField, getYearField } from './fields.js?v=60';
+import { elements, state } from './state.js?v=62';
+import { formatTime, generateSessionId, showToast } from './util.js?v=62';
+import { escapeHtml, getAlbumField, getArtistField, getArtworkUrl, getAudioUrl, getGenreField, getTitleField, getYearField } from './fields.js?v=62';
 
 export function closeModal() {
       elements.modalOverlay.classList.remove('show');

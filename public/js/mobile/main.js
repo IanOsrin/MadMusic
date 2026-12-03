@@ -2,40 +2,44 @@
 // holds the DOM event wiring + drag/search state + init(), and exposes the
 // inline on*-handlers on window. All app logic lives in the mobile/*.js modules.
 
-import { elements, state } from './state.js?v=60';
-import { shareLink, showToast } from './util.js?v=60';
-import { getArtistField, getArtworkUrl, getAudioUrl, getTitleField, getYearField, hasValidArtwork } from './fields.js?v=60';
+import { elements, state } from './state.js?v=62';
+import { shareLink, showToast } from './util.js?v=62';
+import { getArtistField, getArtworkUrl, getAudioUrl, getTitleField, getYearField, hasValidArtwork } from './fields.js?v=62';
 // auth.js is version-stamped: a fresh main.js importing a stale cached auth.js
 // (missing the startTrial export) would break the whole module graph.
-import { buyAccess, checkStoredCode, deleteAccountFlow, enterGuestMode, isNativeApp, logout, setAccessToken, showContactSheet, startTrial, updateAuthUI } from './auth.js?v=60';
+import { buyAccess, checkStoredCode, deleteAccountFlow, enterGuestMode, isNativeApp, logout, setAccessToken, showContactSheet, startTrial, updateAuthUI } from './auth.js?v=62';
 
 // Links from MAD emails: ?buy=1 opens the plans (not inside the store app — policy),
-// ?contact=1 opens "Contact us". The param is dropped from the address bar either way.
+// ?contact=1 opens "Contact us". An event QR may land on a page: ?tab=g100 (the Gallo G100 Festival,
+// lib/event-links.js). The param is dropped from the address bar either way.
 function handleEmailLinks() {
   const p = new URLSearchParams(window.location.search);
-  const buy = p.get('buy') === '1', contact = p.get('contact') === '1';
-  if (!buy && !contact) return;
-  p.delete('buy'); p.delete('contact');
+  const buy = p.get('buy') === '1', contact = p.get('contact') === '1', tab = p.get('tab') === 'g100' ? 'g100' : '';
+  if (!buy && !contact && !tab) return;
+  p.delete('buy'); p.delete('contact'); p.delete('tab');
   const q = p.toString();
   window.history.replaceState({}, document.title, window.location.pathname + (q ? '?' + q : ''));
-  setTimeout(() => { if (contact) showContactSheet(); else if (!isNativeApp()) buyAccess(); }, 600);
+  setTimeout(() => {
+    if (tab) switchTab(tab);
+    if (contact) showContactSheet(); else if (buy && !isNativeApp()) buyAccess();
+  }, 600);
 }
-import { switchTab } from './nav.js?v=60';
-import { renderSearchResults, search } from './search.js?v=60';
-import { createPlaylistFlow, loadPlaylists, showAddToPlaylistModal } from './playlists.js?v=60';
-import { loadDiscover, refreshDiscover, renderDiscoverTracks } from './rails-discover.js?v=60';
-import { filterG100Albums, loadG100, showG100PlaylistTracks } from './rails-g100.js?v=60';
-import { loadNewReleases } from './rails-newreleases.js?v=60';
-import { loadSuggestedForYou } from './rails-suggested.js?v=60';
-import { initMobHero } from './hero.js?v=60';
-import { loadHomeShelves } from './rails-g100.js?v=60';
-import { closeModal, initMediaSession, playTrack, sendStreamEvent, stepQueue, trackFailed, trackPlayedOk, updateMediaSessionPosition, updatePlayerModal, updateProgress } from './player.js?v=60';
-import { openAlbumForTrack, showAlbumTracksModal, showArtistTracks } from './cards.js?v=60';
-import { initRouter, pushOverlay } from './router.js?v=60';
-import { initMaddie } from './maddie.js?v=60';
-import { initContinue } from './continue.js?v=60';
-import { loadGlobalFavourites } from './rails-globalfav.js?v=60';
-import { maybeShowWelcome, showWelcome } from './welcome.js?v=60';
+import { switchTab } from './nav.js?v=62';
+import { renderSearchResults, search } from './search.js?v=62';
+import { createPlaylistFlow, loadPlaylists, showAddToPlaylistModal } from './playlists.js?v=62';
+import { loadDiscover, refreshDiscover, renderDiscoverTracks } from './rails-discover.js?v=62';
+import { filterG100Albums, loadG100, showG100PlaylistTracks } from './rails-g100.js?v=62';
+import { loadNewReleases } from './rails-newreleases.js?v=62';
+import { loadSuggestedForYou } from './rails-suggested.js?v=62';
+import { initMobHero } from './hero.js?v=62';
+import { loadHomeShelves } from './rails-g100.js?v=62';
+import { closeModal, initMediaSession, playTrack, sendStreamEvent, stepQueue, trackFailed, trackPlayedOk, updateMediaSessionPosition, updatePlayerModal, updateProgress } from './player.js?v=62';
+import { openAlbumForTrack, showAlbumTracksModal, showArtistTracks } from './cards.js?v=62';
+import { initRouter, pushOverlay } from './router.js?v=62';
+import { initMaddie } from './maddie.js?v=62';
+import { initContinue } from './continue.js?v=62';
+import { loadGlobalFavourites } from './rails-globalfav.js?v=62';
+import { maybeShowWelcome, showWelcome } from './welcome.js?v=62';
 
 // ===== Tab Navigation =====
     document.querySelectorAll('.tab-button').forEach(btn => {

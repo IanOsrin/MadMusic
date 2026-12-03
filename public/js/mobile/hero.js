@@ -4,9 +4,9 @@
 // blur behind, contain in front; never stretched, per docs/banners.md).
 // Swipe-driven scroll-snap with dots; auto-advance 6.5s that pauses on touch,
 // when the tab is hidden, and entirely under prefers-reduced-motion.
-import { state } from './state.js?v=60';
-import { getAlbumArtist, getAlbumField, getArtworkUrl, getTitleField } from './fields.js?v=60';
-import { openWholeAlbum, playSongInAlbum, showAlbumTracksModal } from './cards.js?v=60';
+import { state } from './state.js?v=62';
+import { getAlbumArtist, getAlbumField, getArtworkUrl, getTitleField } from './fields.js?v=62';
+import { openWholeAlbum, playSongInAlbum, showAlbumTracksModal } from './cards.js?v=62';
 
 const DWELL_MS = 6500, MAX_SLIDES = 10;   // Ian, 2026-11-20: up to 10 banners (was 6)
 const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;

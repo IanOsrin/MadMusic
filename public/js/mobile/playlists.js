@@ -1,12 +1,12 @@
 // User playlists (load/render/play/create/add-to) for the mobile app.
 
-import { elements, state } from './state.js?v=60';
-import { showToast } from './util.js?v=60';
-import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, getAudioUrl, getTitleField } from './fields.js?v=60';
-import { switchTab } from './nav.js?v=60';
-import { closeModal, playTrack } from './player.js?v=60';
-import { pushOverlay } from './router.js?v=60';
-import { createAlbumTile } from './cards.js?v=60';
+import { elements, state } from './state.js?v=62';
+import { showToast } from './util.js?v=62';
+import { escapeHtml, getAlbumArtist, getAlbumField, getArtworkUrl, getAudioUrl, getTitleField } from './fields.js?v=62';
+import { switchTab } from './nav.js?v=62';
+import { closeModal, playTrack } from './player.js?v=62';
+import { pushOverlay } from './router.js?v=62';
+import { createAlbumTile } from './cards.js?v=62';
 
 // ── Playlist icons ───────────────────────────────────────────────────────────
 // Choices come from /data/playlist-icons.json (served no-cache) so adding one
