@@ -1,13 +1,22 @@
 // routes/catalog/genres.js — /genres
 //
-// Scans distinct Local Genre values across FM records. Cold fetch is ~18s (59k
-// records / 20 FM pages), so we wrap it in SWR: users only wait that long once,
-// on the very first request after startup. After that, every request returns
-// instantly — stale-while-revalidate refreshes in the background.
+// The distinct Local Genre values of songs a listener can see and play. Cold fetch reads the
+// whole catalogue (~67k records, ~135 FM pages, a few at a time), so we wrap it in SWR: users
+// only wait that long once, on the very first request after startup. After that, every request
+// returns instantly — stale-while-revalidate refreshes in the background.
+//
+// 2026-12-03 (Ian: genres amended in FileMaker showed on the test site but not live). Two causes:
+//   • Live (Postgres) kept its list for 24 h, so a list loaded before the nightly catalogue sync
+//     went on showing yesterday's genres (102 names; the database held 45). Postgres mode now
+//     keeps it 1 h: the query is quick there, and a sync shows up the same morning.
+//   • This FileMaker path stopped after 20 pages (10,000 of ~67k records), so real genres such
+//     as Amapiano and Gqom were missing. It now reads everything, a few pages at a time, and
+//     keeps a genre only when a song with it can be seen and played.
 //
 import { Router } from 'express';
 import { fmPost } from '../../fm-client.js';
-import { FM_LAYOUT, applyVisibility } from '../../lib/fm-fields.js';
+import { FM_LAYOUT, applyVisibility, recordIsVisible } from '../../lib/fm-fields.js';
+import { hasValidAudio } from '../../lib/track.js';
 import { parsePositiveInt } from '../../lib/format.js';
 import { createSwrCache } from '../../lib/swr-cache.js';
 import { createLogger } from '../../lib/logger.js';
@@ -18,8 +27,12 @@ const router    = Router();
 const log       = createLogger('genres');
 const GENRE_FIELD = 'Local Genre';
 const BATCH_SIZE  = 500;
-const MAX_PAGES   = 20; // cap at 10 000 records
-const GENRE_TTL_MS = parsePositiveInt(process.env.GENRE_LIST_CACHE_TTL_MS, 24 * 60 * 60 * 1000);
+const MAX_PAGES   = 400; // safety cap: 200 000 records
+const CONCURRENCY = 6;   // FM pages fetched at once — never the whole catalogue in one burst
+const GENRE_TTL_MS = parsePositiveInt(
+  process.env.GENRE_LIST_CACHE_TTL_MS,
+  usePostgresMetadata() ? 60 * 60 * 1000 : 24 * 60 * 60 * 1000,   // see the note above
+);
 
 async function fetchPage(query, offset) {
   try {
@@ -53,24 +66,19 @@ async function fetchAllGenres() {
   log.debug(`foundCount=${foundCount} firstBatch=${first.data.length} totalPages=${totalPages}`);
 
   const genreSet = new Set();
-  first.data.forEach(r => {
-    const g = (r.fieldData?.[GENRE_FIELD] || '').trim();
-    if (g) genreSet.add(g);
+  const take = (data) => data.forEach((r) => {
+    const f = r.fieldData || {};
+    const g = (f[GENRE_FIELD] || '').trim();
+    if (g && !genreSet.has(g) && recordIsVisible(f) && hasValidAudio(f)) genreSet.add(g);
   });
+  take(first.data);
 
-  // Remaining pages in parallel
-  if (totalPages > 1) {
-    const pagePromises = [];
-    for (let page = 1; page < totalPages; page++) {
-      pagePromises.push(fetchPage(query, page * BATCH_SIZE + 1));
-    }
-    const results = await Promise.all(pagePromises);
-    results.forEach(({ data }) => {
-      data.forEach(r => {
-        const g = (r.fieldData?.[GENRE_FIELD] || '').trim();
-        if (g) genreSet.add(g);
-      });
-    });
+  // Remaining pages, a few at a time
+  const offsets = [];
+  for (let page = 1; page < totalPages; page++) offsets.push(page * BATCH_SIZE + 1);
+  for (let i = 0; i < offsets.length; i += CONCURRENCY) {
+    const results = await Promise.all(offsets.slice(i, i + CONCURRENCY).map((o) => fetchPage(query, o)));
+    results.forEach(({ data }) => take(data));
   }
 
   return {
