@@ -1083,7 +1083,10 @@
     // Shared album-rail loader — New Releases and Global Favorites render the
     // same card markup from the same response shape; only the section ids,
     // endpoint and optional badge differ.
-    async function loadAlbumRail({ sectionId, containerId, url, badgeHtml = '', logLabel }) {
+    // albumOnly: the card is the album — its title and album artist, no song line (Ian, 2026-12-07,
+    // New Releases: the card showed the album's newest song, often its last track; "This should
+    // not display at all").
+    async function loadAlbumRail({ sectionId, containerId, url, badgeHtml = '', logLabel, albumOnly = false }) {
       const section   = document.getElementById(sectionId);
       const container = document.getElementById(containerId);
       if (!section || !container) return;
@@ -1121,9 +1124,10 @@
         container.innerHTML = items.map(item => {
           const fields     = item.fields || {};
           const artworkUrl = getArtworkUrl(fields);
-          const title      = getTitleField(fields);
-          const artist     = getArtistField(fields);
           const album      = getAlbumField(fields);
+          const albumArtist = getAlbumArtist(fields);
+          const title      = albumOnly ? album : getTitleField(fields);
+          const artist     = albumOnly ? (albumArtist || getArtistField(fields)) : getArtistField(fields);
           const jukeboxUrl = `/classic?album=${encodeURIComponent(album)}&artist=${encodeURIComponent(artist)}`;
 
           storeItem(item.recordId, item);
@@ -1139,9 +1143,12 @@
                 <div class="play-overlay"><div class="play-icon" style="font-size:20px">⊞</div></div>
               </div>
               <div class="trending-info">
-                <div class="trending-title">${escapeHtml(title)}</div>
+                ${albumOnly
+                  ? `<div class="trending-title" data-album-text data-album="${escapeHtml(album)}" data-artist="${escapeHtml(artist)}">${escapeHtml(album)}</div>
+                <div class="trending-artist">${escapeHtml(artist)}</div>`
+                  : `<div class="trending-title">${escapeHtml(title)}</div>
                 <div class="trending-artist">${escapeHtml(artist)}</div>
-                <div class="trending-meta" data-album-text data-album="${escapeHtml(album)}" data-artist="${escapeHtml(getAlbumArtist(fields) || artist)}">${escapeHtml(album)}</div>
+                <div class="trending-meta" data-album-text data-album="${escapeHtml(album)}" data-artist="${escapeHtml(albumArtist || artist)}">${escapeHtml(album)}</div>`}
                 <div class="card-quick-actions">
                   <button class="track-action-btn card-playlist-btn" title="Add to playlist">+ Playlist</button>
                   <button class="track-action-btn card-library-btn" title="Save to library">♡ Save</button>
@@ -1215,7 +1222,8 @@
         containerId: 'newReleasesContainer',
         url:         `${API.newReleases}?limit=60&_t=${Date.now()}`,
         badgeHtml:   '<span class="nr-new-badge">New</span>',
-        logLabel:    'NewReleases'
+        logLabel:    'NewReleases',
+        albumOnly:   true
       });
     }
 
