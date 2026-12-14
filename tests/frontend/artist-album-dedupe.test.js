@@ -46,6 +46,24 @@ describe('artist view album de-duplication (app.html)', () => {
   });
 });
 
+// The new G100 albums (album artist "Various Artists", ~5,400 songs) are not in
+// the slice the artist search returns, so the clicked album is filled by the
+// title fallback. That fallback must bring the COVER as well as the songs, and
+// the placeholder must only be applied after it has run (2026-12-14).
+describe('album found only by the title fallback keeps its cover', () => {
+  const start = appHtml.indexOf('/api/album?title=');
+  const fallback = appHtml.slice(start, appHtml.indexOf('renderArtistAlbumList(artistAlbums);', start));
+
+  it('takes the artwork from the fallback result', () => {
+    expect(fallback).toMatch(/clickedEntry\.artwork\s*=\s*f0\['Artwork_S3_URL'\]\s*\|\|\s*f0\['Tape Files::Artwork_S3_URL'\]/);
+  });
+
+  it('applies the placeholder only after the fallback', () => {
+    const placeholderAt = appHtml.indexOf("if (!clickedEntry.artwork) clickedEntry.artwork = '/img/placeholder.jpg'");
+    expect(placeholderAt).toBeGreaterThan(appHtml.indexOf('/api/album?title='));
+  });
+});
+
 describe('the grouping behaviour itself', () => {
   // Mirrors the shipped logic; the real EN 12 field shape, trailing space included.
   const albumKey = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();

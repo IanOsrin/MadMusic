@@ -5108,9 +5108,6 @@
         } else {
           artistAlbums.unshift(clickedEntry);
         }
-        // Never leave the clicked album without a usable artwork value
-        if (!clickedEntry.artwork) clickedEntry.artwork = '/img/placeholder.jpg';
-
         // Fallback: if the artist search didn't yield this album's tracks — which
         // happens for "Various Artists" compilations and any album whose
         // album-artist isn't the search artist — look it up by album TITLE so it
@@ -5140,6 +5137,14 @@
                     Download_Price: parseFloat(f['Download_Price'] || f['DownloadPrice'] || 0) || 0
                   };
                 });
+                // The cover comes from here too. A big artist ("Various Artists" has
+                // ~5,400 songs) returns only a slice from the artist search, so a
+                // newly added album is missing from it and arrived with no cover —
+                // the new G100 albums showed a blank sleeve (Ian, 2026-12-14).
+                const f0 = items[0].fields || {};
+                if (!clickedEntry.artwork) clickedEntry.artwork = f0['Artwork_S3_URL'] || f0['Tape Files::Artwork_S3_URL'] || '';
+                if (!clickedEntry.genre)   clickedEntry.genre   = f0['Genre'] || f0['Local Genre'] || '';
+                if (!clickedEntry.year)    clickedEntry.year    = f0['Year of Release'] || '';
                 if (existingIdx !== -1) artistAlbums[existingIdx] = clickedEntry;
               }
             }
@@ -5147,6 +5152,8 @@
             console.warn('[AlbumDetailView] title fallback failed:', err);
           }
         }
+        // Never leave the clicked album without a usable artwork value
+        if (!clickedEntry.artwork) clickedEntry.artwork = '/img/placeholder.jpg';
 
         renderArtistAlbumList(artistAlbums);
 
