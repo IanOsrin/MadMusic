@@ -401,13 +401,35 @@ const globalFavoritesSwr = createSwrCache({
   }
 });
 
+// The G100 rail's order. The database hands records back in no set order (the
+// rail used to shuffle between the test site and live), so fix it: the
+// "Sounds of the Century" album leads (Ian, 2026-12-18: "This is the one I want
+// first"), then the rest by catalogue number, G100 001, 002, … Records without
+// a catalogue number go last. The sort is stable, so each album's songs keep
+// their relative order.
+const G100_LEAD_TITLE = 'sounds of the century';
+const g100Rank = (f) => {
+  const title = String(f['Album Title'] || f['Tape Files::Album Title'] || '').trim().toLowerCase();
+  if (title === G100_LEAD_TITLE) return [0, ''];
+  const cat = String(f['Reference Catalogue Number'] || f['Tape Files::Reference Catalogue Number'] || '').trim();
+  return cat ? [1, cat] : [2, ''];
+};
+export function orderG100(records) {
+  return records
+    .map((r, i) => ({ r, i, k: g100Rank(r.fieldData || r.fields || {}) }))
+    .sort((a, b) => (a.k[0] - b.k[0])
+      || a.k[1].localeCompare(b.k[1], undefined, { numeric: true, sensitivity: 'base' })
+      || (a.i - b.i))
+    .map((x) => x.r);
+}
+
 const g100Swr = createSwrCache({
   ttlMs: G100_TTL_MS,
   max:   4,
   label: 'g100',
   name:  'g100',
   loader: async () => {
-    const records = await fetchG100Records(400);
+    const records = orderG100(await fetchG100Records(400));
     log.debug(`Loaded ${records.length} G100 albums`);
     return records.map(r => ({ recordId: r.recordId, modId: r.modId, fields: r.fieldData || {} }));
   }
@@ -533,11 +555,14 @@ router.get('/global-favorites', async (req, res) => {
 // ── Route: GET /g100-albums ─────────────────────────────────────────────────
 router.get('/g100-albums', async (req, res) => {
   try {
-    const limit   = Math.max(1, Math.min(200, Number.parseInt(req.query.limit || '100', 10)));
     const refresh = req.query.refresh === '1';
     if (refresh) g100Swr.cache.delete('default');
 
     const { value: items, state } = await g100Swr.get('default');
+    // Default to EVERY G100 song: the rails build one card per album from
+    // these, and "Sounds of the Century" alone is 89 songs — the old 100-song
+    // default would have cut most albums off once it was sorted first.
+    const limit   = Math.max(1, Math.min(1000, Number.parseInt(req.query.limit || String(items.length || 1), 10) || 1));
     res.setHeader('X-Cache-State', state);
     // Catalogue rails are identical for every user → safe to cache at the
     // browser/edge for a short window. SWR already serves stale instantly, so a
